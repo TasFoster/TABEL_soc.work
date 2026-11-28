@@ -351,9 +351,9 @@ def _selftest_release():
         from app.features.registry import get_features
         variant, expected_version = sys.argv[-2:]
         features = get_features()
-        expected = 12 if variant == "full" else 11
+        expected = 13 if variant == "full" else 12
         keys = [feature.key for feature in features]
-        if (len(features) != expected or "protokol" not in keys or "file_completion" not in keys
+        if (len(features) != expected or not {"protokol", "file_completion", "smart_edit"}.issubset(keys)
                 or (("proezd" in keys) != (variant == "full"))):
             raise RuntimeError(f"Unexpected features: {keys}")
         if version.APP_VERSION != expected_version or updater.variant_key() != variant:
@@ -418,6 +418,18 @@ def _selftest_release():
                 line in paragraphs for line in (*draft["planned_report"].splitlines(), "Test discussion")
             ):
                 raise RuntimeError("Protocol plan or document is missing")
+            from pathlib import Path
+            from app.features.smart_edit import service as smart_edit
+
+            original = Path(tmp) / "smart.csv"
+            edited = Path(tmp) / "smart_edited.csv"
+            original.write_text("value;label\n5;example\n", encoding="utf-8")
+            smart_edit.apply_edits(original, edited, [{"key": "A2", "before": "5", "after": "12"}])
+            if (smart_edit.inspect_file(original).get("A2") != "5"
+                    or smart_edit.inspect_file(edited) != {
+                        "A1": "value", "B1": "label", "A2": "12", "B2": "example"
+                    }):
+                raise RuntimeError("Smart editing smoke test failed")
         if "--selftest-desktop" in sys.argv:
             from app.core import db
 

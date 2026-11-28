@@ -17,6 +17,7 @@ from app.features.file_completion.gui import open_file_completion
 from app.features.plany.gui import open_plany
 from app.features.protokol.gui import open_protokol
 from app.features.proverka_kachestva.gui import open_proverka_kachestva
+from app.features.smart_edit import gui as smart_gui
 from app.reference_gui import open_reference
 
 
@@ -39,6 +40,7 @@ class WindowLayoutTest(unittest.TestCase):
         except tk.TclError as exc:
             self.skipTest(str(exc))
         folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.folder = Path(folder)
         self.addCleanup(gc.collect)
         self.addCleanup(self.root.destroy)
         self.enterContext(patch.object(storage, "app_base_dir", return_value=folder))
@@ -72,7 +74,7 @@ class WindowLayoutTest(unittest.TestCase):
 
     def test_main_windows(self):
         for open_window in (open_plany, open_protokol, open_proverka_kachestva,
-                            open_file_completion, open_reference):
+                            open_file_completion, smart_gui.open_smart_edit, open_reference):
             with self.subTest(open_window=open_window.__name__):
                 window = open_window(self.root)
                 try:
@@ -101,6 +103,51 @@ class WindowLayoutTest(unittest.TestCase):
                     window.destroy()
         dialog = feedback.open_feedback_dialog(self.root, "Проверка")
         self.assert_buttons_fit(dialog)
+
+    def test_smart_edit_reuses_and_extends_template_and_saves_copy(self):
+        source = self.folder / "исходный.csv"
+        another = self.folder / "другой.csv"
+        target = self.folder / "копия.csv"
+        source.write_text("Сумма;Город\n5;Москва\n", encoding="utf-8")
+        another.write_text("Сумма;Город\n5;Воронеж\n", encoding="utf-8")
+        window = smart_gui.open_smart_edit(self.root)
+
+        def activate(label):
+            button = next(button for button in buttons(window) if button.cget("text") == label)
+            button.invoke()
+            self.root.update()
+
+        def edit(value):
+            window.after_text.delete("1.0", "end")
+            window.after_text.insert("1.0", value)
+
+        with (patch.object(smart_gui.filedialog, "askopenfilename", side_effect=[str(source), str(another)]),
+              patch.object(smart_gui.filedialog, "asksaveasfilename", return_value=str(target)),
+              patch.object(smart_gui.simpledialog, "askstring", side_effect=["Сумма", "c2", "Сумма"]),
+              patch.object(smart_gui.messagebox, "askyesno", return_value=True) as confirm,
+              patch.object(smart_gui.messagebox, "showerror") as error):
+            activate("Открыть файл…")
+            window.query.set("A2")
+            self.root.update()
+            edit("12")
+            activate("Сохранить шаблон…")
+
+            activate("Открыть файл…")
+            activate("Загрузить шаблон")
+            window.query.set("A2")
+            self.root.update()
+            self.assertEqual(window.after_text.get("1.0", "end-1c"), "12")
+            activate("Указать ячейку…")
+            self.assertEqual(window.active_key, "C2")
+            edit("Да")
+            activate("Сохранить шаблон…")
+            activate("Сохранить копию…")
+            confirm.assert_called_once()
+            error.assert_not_called()
+        self.assertEqual(smart_gui.service.inspect_file(another)["A2"], "5")
+        data = smart_gui.service.inspect_file(target)
+        self.assertEqual([data[key] for key in ("A2", "B2", "C2")], ["12", "Воронеж", "Да"])
+        self.assertEqual({edit["key"] for edit in smart_gui.service.load_template("Сумма")}, {"A2", "C2"})
 
     def test_act_editor_uses_current_fields_on_each_batch(self):
         act_gui.open_editor(self.root)

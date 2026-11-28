@@ -8,6 +8,8 @@
 import json
 import os
 
+from contextlib import closing
+
 from ...core import db as _db
 from ...core import storage as _core
 from .model import Absence, Period, Redistribution, Worker
@@ -22,7 +24,7 @@ def ensure_ready():
 
 # --------------------------------------------------------------- отделения
 def list_departments():
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         rows = conn.execute(
             "SELECT * FROM departments ORDER BY sort_order, id"
         ).fetchall()
@@ -30,7 +32,7 @@ def list_departments():
 
 
 def get_department(dept_id):
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         r = conn.execute("SELECT * FROM departments WHERE id=?", (dept_id,)).fetchone()
         return dict(r) if r else None
 
@@ -38,7 +40,7 @@ def get_department(dept_id):
 # --------------------------------------------------------------- сотрудники
 def get_workers(dept_id, only_active=True):
     """Список model.Worker отделения с постоянной нагрузкой и нормой."""
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         rows = conn.execute(
             "SELECT e.id, e.n, e.fio, e.oklad, "
             "       COALESCE(l.load_gor,0)   AS load_gor, "
@@ -68,7 +70,7 @@ def get_workers(dept_id, only_active=True):
 
 
 def save_worker_load(employee_id, load_gor, load_chast, norma_gor, norma_chast, active):
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         conn.execute(
             "INSERT INTO pril_load_default(employee_id,load_gor,load_chast,"
             "norma_gor,norma_chast,active) VALUES(?,?,?,?,?,?) "
@@ -83,7 +85,7 @@ def save_worker_load(employee_id, load_gor, load_chast, norma_gor, norma_chast, 
 
 # --------------------------------------------------------------- периоды
 def get_periods(dept_id, year, month):
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         rows = conn.execute(
             "SELECT p.* FROM pril_period p JOIN employees e ON e.id=p.employee_id "
             "WHERE e.dept_id=? AND p.year=? AND p.month=?",
@@ -95,7 +97,7 @@ def get_periods(dept_id, year, month):
 
 def save_periods(dept_id, year, month, periods):
     """Заменить все периоды отделения за месяц."""
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         ids = [r["id"] for r in conn.execute(
             "SELECT id FROM employees WHERE dept_id=?", (dept_id,)).fetchall()]
         if ids:
@@ -116,7 +118,7 @@ def save_periods(dept_id, year, month, periods):
 
 # --------------------------------------------------------------- отсутствия
 def get_absences(dept_id, year, month):
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         rows = conn.execute(
             "SELECT a.* FROM pril_absence a JOIN employees e ON e.id=a.employee_id "
             "WHERE e.dept_id=? AND a.year=? AND a.month=?",
@@ -127,7 +129,7 @@ def get_absences(dept_id, year, month):
 
 
 def save_absences(dept_id, year, month, absences):
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         ids = [r["id"] for r in conn.execute(
             "SELECT id FROM employees WHERE dept_id=?", (dept_id,)).fetchall()]
         if ids:
@@ -148,7 +150,7 @@ def save_absences(dept_id, year, month, absences):
 
 # ----------------------------------------------------------- перераспределение
 def get_redistributions(dept_id, year, month):
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         rows = conn.execute(
             "SELECT * FROM pril_redistribution WHERE year=? AND month=? "
             "AND (from_employee_id IN (SELECT id FROM employees WHERE dept_id=?) "
@@ -160,7 +162,7 @@ def get_redistributions(dept_id, year, month):
 
 
 def save_redistributions(dept_id, year, month, items):
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         conn.execute(
             "DELETE FROM pril_redistribution WHERE year=? AND month=? "
             "AND from_employee_id IN (SELECT id FROM employees WHERE dept_id=?)",
@@ -178,7 +180,7 @@ def save_redistributions(dept_id, year, month, items):
 
 # --------------------------------------------------------------- настройки
 def get_setting(key, default=None):
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         r = conn.execute("SELECT value FROM settings_kv WHERE key=?", (key,)).fetchone()
         if not r:
             return default
@@ -190,7 +192,7 @@ def get_setting(key, default=None):
 
 def get_calendar():
     """Производственный календарь из БД в формате {'2026': {holidays, short_days}}."""
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         rows = conn.execute("SELECT * FROM calendar_years").fetchall()
     out = {}
     for r in rows:

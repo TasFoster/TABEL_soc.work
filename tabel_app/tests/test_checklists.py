@@ -59,8 +59,8 @@ class ChecklistGuiTest(unittest.TestCase):
             self.root = tk.Tk()
         except tk.TclError as exc:
             self.skipTest(str(exc))
-        self.addCleanup(self.root.destroy)
         folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.addCleanup(self.root.destroy)
         self.enterContext(patch.object(storage, "app_base_dir", return_value=folder))
         self.enterContext(patch.object(db, "_ENSURED", False))
 

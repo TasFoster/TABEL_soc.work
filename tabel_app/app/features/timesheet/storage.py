@@ -8,6 +8,8 @@
 
 import os
 
+from contextlib import closing
+
 from ...core import db as _db
 from ...core import storage as _core
 
@@ -72,7 +74,7 @@ def load_absences(dept, year, month):
 def save_absences(dept, year, month, absences):
     import json
     _db.ensure_seeded()
-    with _db.get_conn() as conn:
+    with closing(_db.get_conn()) as conn, conn:
         for emp in dept.get("employees", []):
             key = f"timesheet_absence:{emp['_db_id']}:{year}:{month}"
             conn.execute("INSERT INTO settings_kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",

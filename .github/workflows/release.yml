@@ -62,7 +62,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
           python -c "import customtkinter, cv2; from winrt.windows.media.ocr import OcrEngine; from winrt.windows.graphics.imaging import BitmapDecoder; from winrt.windows.storage import StorageFile"
           if ($LASTEXITCODE -ne 0) { throw 'Import check failed' }
-      - name: Unit tests
+      - name: Check application and desktop regressions on Windows
         run: |
           python -m unittest discover -s tabel_app/tests -v
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }

@@ -1,11 +1,15 @@
 """Запись правок, их проверка на другом документе и хранение личных шаблонов."""
 
+import csv
 import json
 import os
 import sqlite3
 import tempfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+from zipfile import BadZipFile
+
+from lxml.etree import XMLSyntaxError
 
 from ...core.storage import feature_data_dir
 from . import sheets, word
@@ -20,8 +24,17 @@ def _adapter(path):
     raise ValueError("Поддерживаются DOCX, ODT, CSV, ODS и XLSX.")
 
 
+@contextmanager
+def _document_errors():
+    try:
+        yield
+    except (BadZipFile, KeyError, XMLSyntaxError, csv.Error, RuntimeError) as exc:
+        raise ValueError("Не удалось прочитать структуру файла. Проверьте его формат и защиту паролем.") from exc
+
+
 def inspect_file(path):
-    return _adapter(path).inspect_file(path)
+    with _document_errors():
+        return _adapter(path).inspect_file(path)
 
 
 def _validate(edits):
@@ -73,22 +86,27 @@ def apply_edits(path, dest, edits):
     with tempfile.NamedTemporaryFile(dir=target.parent, suffix=target.suffix, delete=False) as temp:
         temporary = Path(temp.name)
     try:
-        _adapter(source).write_file(source, temporary, changes)
+        with _document_errors():
+            _adapter(source).write_file(source, temporary, changes)
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
 
 
+@contextmanager
 def _connect():
     path = Path(feature_data_dir("smart_edit")) / "templates.sqlite3"
-    conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE IF NOT EXISTS templates "
-                 "(name TEXT PRIMARY KEY, format TEXT NOT NULL, edits TEXT NOT NULL)")
-    return conn
+    try:
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS templates "
+                         "(name TEXT PRIMARY KEY, format TEXT NOT NULL, edits TEXT NOT NULL)")
+            yield conn
+    except sqlite3.Error as exc:
+        raise OSError(f"Не удалось открыть или обновить хранилище шаблонов: {exc}") from exc
 
 
 def list_templates():
-    with closing(_connect()) as conn:
+    with _connect() as conn:
         return sorted((row[0] for row in conn.execute("SELECT name FROM templates")), key=str.casefold)
 
 
@@ -101,7 +119,7 @@ def save_template(name, source_path, edits, *, overwrite=False):
     if not edits:
         raise ValueError("Добавьте хотя бы одну правку.")
     payload = json.dumps(edits, ensure_ascii=False)
-    with closing(_connect()) as conn, conn:
+    with _connect() as conn:
         statement = "INSERT INTO templates (name,format,edits) VALUES (?,?,?)"
         if overwrite:
             statement += " ON CONFLICT(name) DO UPDATE SET format=excluded.format, edits=excluded.edits"
@@ -112,7 +130,7 @@ def save_template(name, source_path, edits, *, overwrite=False):
 
 
 def load_template(name, source_path=None):
-    with closing(_connect()) as conn:
+    with _connect() as conn:
         row = conn.execute("SELECT format, edits FROM templates WHERE name=?", (name,)).fetchone()
     if row is None:
         raise ValueError("Шаблон не найден.")

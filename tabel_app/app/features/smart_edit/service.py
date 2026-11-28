@@ -50,7 +50,7 @@ def _replay(values, edits, *, allow_blank_cells=False):
         elif current != after:
             # Фрагмент можно заменить в изменившемся абзаце, если он встречается
             # ровно один раз. Чужой текст вокруг него остаётся на месте.
-            if before and current.count(before) == 1:
+            if not allow_blank_cells and before and current.count(before) == 1:
                 updated[key] = current.replace(before, after, 1)
             else:
                 raise ValueError(f"«{key}»: исходное значение отличается. Проверьте файл и шаблон.")

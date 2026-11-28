@@ -11,7 +11,7 @@ import calendar as _cal
 import datetime
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from . import parser, storage
 from .ods_writer import generate as _ods_generate
@@ -279,35 +279,61 @@ def build_monthly_rows(year, month, *, cal=None, settings=None, source_rows=()):
     if settings is None:
         settings = storage.load_settings()
 
-    routes = defaultdict(set)
-    for source in source_rows:
-        route = tuple(str(source.get(key) or "").strip() for key in ("frm", "to"))
-        if all(route):
-            routes[_purpose_key(source.get("purpose") or "")].add(route)
+    visits = _monthly_visits(year, month)
+    extra_keys = {_purpose_key(purpose) for purposes in visits.values() for purpose in purposes[2:]}
+    source = []
+    for row in source_rows:
+        if not row.get("scheduled"):
+            key = _purpose_key(row.get("purpose") or "")
+            source.append({**row, "dop": bool(row.get("dop") or key in extra_keys)})
+    groups = [[source[i] for i in indexes] for indexes in _day_groups(source)]
+
+    # Уже внесённое поручение засчитывается в график той же плановой недели.
+    existing_extras = defaultdict(Counter)
+    for planned_date, group in zip(visits, groups):
+        week = planned_date.isocalendar()[:2]
+        existing_extras[week].update(_purpose_key(row.get("purpose") or "")
+                                     for row in group if row["dop"])
 
     rows = []
     moved = 0
     outside_month = False
     price = default_price_for("", settings)
-    for planned_date, purposes in _monthly_visits(year, month).items():
+
+    def new_row(date, purpose, *, dop):
+        return {"date": date, "frm": "", "to": "", "purpose": purpose,
+                "number": "", "series": "", "price": price, "dop": dop, "scheduled": True}
+
+    for index, (planned_date, purposes) in enumerate(visits.items()):
         date = _previous_visit(planned_date, cal)
         moved += date != planned_date
         outside_month |= date.month != month
-        for purpose in purposes:
-            candidates = routes[_purpose_key(purpose)]
-            frm, to = next(iter(candidates)) if len(candidates) == 1 else ("", "")
-            rows.append({
-                "num": len(rows) + 1, "date": date.strftime("%d.%m.%Y"),
-                "frm": frm, "to": to, "purpose": purpose, "number": "", "series": "",
-                "price": price, "dop": purpose != _GROCERIES,
-            })
+        date_text = date.strftime("%d.%m.%Y")
+        group = groups[index] if index < len(groups) else ()
+        rows.extend({**row, "date": date_text} for row in group)
+        missing_main = 2 - sum(not row["dop"] for row in group)
+        rows.extend(new_row(date_text, _GROCERIES, dop=False) for _ in range(missing_main))
+        remaining = existing_extras[planned_date.isocalendar()[:2]]
+        for purpose in purposes[2:]:
+            key = _purpose_key(purpose)
+            if remaining[key]:
+                remaining[key] -= 1
+            else:
+                rows.append(new_row(date_text, purpose, dop=True))
 
-    actual_days = len({row["date"] for row in rows})
+    overflow = groups[len(visits):]
+    rows.extend(row for group in overflow for row in group)
+    for index, row in enumerate(rows, 1):
+        row["num"] = index
+
+    actual_days = len({row["date"] for row in rows if row.get("date")})
     note = f"По графику: {actual_days} дат, {len(rows)} поездок."
     if moved:
         note += f" Перенесено на предшествующие рабочие даты: {moved} визитов."
     if outside_month:
         note += " Есть даты предыдущего месяца из-за переноса в начале периода."
+    if overflow:
+        note += f" Сохранены исходные даты ещё {sum(map(len, overflow))} поездок сверх графика."
     if not cal.has_year(year):
         note += f" В производственном календаре нет данных за {year} год."
     return rows, note

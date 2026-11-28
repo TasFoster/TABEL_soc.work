@@ -28,6 +28,7 @@ class ProezdWindow(tk.Toplevel):
         self.minsize(1000, 560)
         self.settings = storage.load_settings()
         self._header = {}
+        self._source_path = ""
         self._lexicon = {}                  # словарь подсказок по колонкам
         self._save_edit = None
         self._forms_worker = ""
@@ -83,7 +84,7 @@ class ProezdWindow(tk.Toplevel):
         ttk.Entry(nf, textvariable=self.short_var, width=22).grid(row=1, column=3, padx=4)
 
         mid = ttk.LabelFrame(self, text="Поездки — двойной клик по ячейке для правки (серия меняет цену)")
-        cols = [c[0] for c in COLUMNS] + ["dop"]   # dop — скрытая служебная колонка
+        cols = [c[0] for c in COLUMNS] + ["dop", "scheduled"]  # служебные колонки
         self.tree = ttk.Treeview(mid, columns=cols, show="headings", selectmode="browse",
                                  displaycolumns=[c[0] for c in COLUMNS])
         for key, title, width in COLUMNS:
@@ -142,7 +143,8 @@ class ProezdWindow(tk.Toplevel):
             self.tree.insert("", "end", values=(
                 i, r.get("date", ""), r.get("frm", ""), r.get("to", ""),
                 r.get("purpose", ""), r.get("number", ""), r.get("series", ""),
-                r.get("price", ""), "1" if r.get("dop") else ""))
+                r.get("price", ""), "1" if r.get("dop") else "",
+                "1" if r.get("scheduled") else ""))
         self._recalc_total()
 
     def _collect_rows(self):
@@ -159,6 +161,7 @@ class ProezdWindow(tk.Toplevel):
             d["number"] = str(d.get("number", "")).strip()
             d["series"] = str(d.get("series", "")).strip()
             d["dop"] = str(self.tree.set(iid, "dop")) == "1"
+            d["scheduled"] = str(self.tree.set(iid, "scheduled")) == "1"
             rows.append(d)
         return rows
 
@@ -193,7 +196,6 @@ class ProezdWindow(tk.Toplevel):
             return
 
         header = prepared["header"]
-        self._header = header
         # предзаполнить месяц/год из шапки файла
         mu = (header.get("month_upper", "") or "").strip().upper()
         months = [m.upper() for m in self.settings.get("months_upper", [])]
@@ -202,34 +204,45 @@ class ProezdWindow(tk.Toplevel):
         ys = str(header.get("year", "")).strip()
         if ys.isdigit():
             self.year_var.set(int(ys))
+        rows, note = service.build_rows(prepared, self._selected_year(),
+                                        self._selected_month(), self.settings)
+        self._apply_source(tp, header, rows)
+        self._fill_table(rows)
+        self.info_var.set(f"Загружено поездок: {len(rows)}. {note}")
+        self.gen_btn.config(state="normal" if rows else "disabled")
+
+    def _apply_source(self, path, header, rows):
+        self._source_path = path
+        self._header = header
         self.worker_var.set(header.get("worker_full", ""))
         self._forms_worker = None
         self._update_worker_forms()
-
-        rows, note = service.build_rows(prepared, self._selected_year(),
-                                        self._selected_month(), self.settings)
-        self._fill_table(rows)
-        self._lexicon = service.build_lexicon(rows, self.settings)  # подсказки
-        self.info_var.set(f"Загружено поездок: {len(rows)}. {note}")
-        self.gen_btn.config(state="normal" if rows else "disabled")
+        self._lexicon = service.build_lexicon(rows, self.settings)
 
     def _fill_schedule(self):
         if not self._finish_edit():
             return
+        path = self.trips_var.get().strip()
+        pending_source = path and path != self._source_path
         current = self._collect_rows()
-        if current and not messagebox.askyesno(
-                "Заполнение по графику",
-                "Заменить строки таблицы поездками по графику на выбранный месяц? "
-                "Номера и серии билетов нужно будет ввести заново.",
-                parent=self):
-            return
+        if current:
+            prompt = ("Загрузить выбранный отчёт вместо текущей таблицы и заполнить даты по графику?"
+                      if pending_source else
+                      "Пересчитать даты исходных поездок и заново заполнить добавленные строки?")
+            if not messagebox.askyesno("Заполнение по графику", prompt, parent=self):
+                return
         try:
-            rows, note = service.build_monthly_rows(
-                self._selected_year(), self._selected_month(),
-                settings=self.settings, source_rows=current)
+            year, month = self._selected_year(), self._selected_month()
+            if pending_source:
+                prepared = service.prepare(path)
+                current, _ = service.build_rows(prepared, year, month, self.settings)
+            rows, note = service.build_monthly_rows(year, month, settings=self.settings,
+                                                    source_rows=current)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Ошибка заполнения по графику", str(e), parent=self)
             return
+        if pending_source:
+            self._apply_source(path, prepared["header"], current)
         self._fill_table(rows)
         self.gen_btn.config(state="normal" if rows else "disabled")
         self.info_var.set(f"{note} Проверьте и при необходимости исправьте план поездок перед формированием отчёта.")
@@ -240,7 +253,7 @@ class ProezdWindow(tk.Toplevel):
         # вставка ПОСЛЕ выделенной строки (или в конец, если ничего не выделено)
         sel = self.tree.selection()
         idx = (self.tree.index(sel[0]) + 1) if sel else "end"
-        iid = self.tree.insert("", idx, values=(0, "", "", "", "", "", "", 0, ""))
+        iid = self.tree.insert("", idx, values=(0, "", "", "", "", "", "", 0, "", ""))
         self._renumber()
         self._recalc_total()
         self.tree.selection_set(iid)

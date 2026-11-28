@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 
@@ -16,6 +16,7 @@ from odf.table import Table, TableCell, TableRow
 from odf.text import P
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from app.features.proezd import gui as travel_gui
 from app.features.proezd import service as travel
 from app.features.proezd import storage as travel_storage
 from app.features.timesheet.calendar_ru import ProductionCalendar
@@ -126,15 +127,8 @@ class TravelAndServiceReportTests(unittest.TestCase):
         cal = ProductionCalendar({
             '2026': {'holidays': ['09-01', '09-10', '09-11'], 'work_days': ['09-09', '09-12']},
         })
-        source = [
-            {'purpose': ' Покупка и доставка продуктов. ', 'frm': 'А', 'to': 'Б',
-             'number': '0123', 'series': '4МН-575', 'date': '05.08.2026'},
-            {'purpose': 'Оплата коммунальных платежей', 'frm': 'Б', 'to': 'В'},
-            {'purpose': 'Оплата коммунальных платежей', 'frm': 'Б', 'to': 'Г'},
-        ]
         settings = {'default_price': 35}
-        rows, note = travel.build_monthly_rows(2026, 9, cal=cal, settings=settings,
-                                               source_rows=source)
+        rows, note = travel.build_monthly_rows(2026, 9, cal=cal, settings=settings)
         unshifted, _ = travel.build_monthly_rows(2026, 9, cal=ProductionCalendar({}),
                                                  settings=settings)
         self.assertEqual(Counter(row['purpose'] for row in rows),
@@ -147,11 +141,72 @@ class TravelAndServiceReportTests(unittest.TestCase):
                          set())
         groceries = [row for row in rows if row['purpose'] == 'Покупка и доставка продуктов']
         self.assertEqual(sum(row['date'] == '08.09.2026' for row in groceries), 6)
-        self.assertTrue(all((row['frm'], row['to']) == ('А', 'Б') for row in groceries))
-        self.assertTrue(all((row['number'], row['series']) == ('', '') for row in rows))
-        utilities = [row for row in rows if row['purpose'] == 'Оплата коммунальных платежей']
-        self.assertTrue(all((row['frm'], row['to']) == ('', '') for row in utilities))
+    def test_travel_schedule_interleaves_extras_without_losing_original_routes(self):
+        cal = ProductionCalendar({'2026': {}})
+        settings = {'default_price': 35}
+        source = [
+            {'purpose': 'Закупка продуктов', 'frm': 'А', 'to': 'Б', 'date': '05.08.2026',
+             'number': '00123', 'series': '4МН-575', 'price': 41},
+            {'purpose': 'Доставка продуктов', 'frm': 'Б', 'to': 'В'},
+            {'purpose': ' Оплата коммунальных платежей. ', 'frm': 'В', 'to': ''},
+            {'purpose': 'Закупка продуктов', 'frm': '', 'to': 'Г'},
+            {'purpose': 'Доставка продуктов', 'frm': 'Г', 'to': 'Д'},
+        ]
+        rows, _ = travel.build_monthly_rows(2026, 9, cal=cal, settings=settings, source_rows=source)
+        original = [row for row in rows if not row.get('scheduled')]
+        self.assertEqual([(row['frm'], row['to'], row['purpose']) for row in original],
+                         [(row['frm'], row['to'], row['purpose']) for row in source])
+        self.assertEqual([row['date'] for row in original], ['01.09.2026'] * 3 + ['03.09.2026'] * 2)
+        self.assertEqual((original[0]['number'], original[0]['series'], original[0]['price']),
+                         ('00123', '4МН-575', 41))
+        first_week = [row for row in rows if row['date'] in ('01.09.2026', '03.09.2026', '04.09.2026')]
+        self.assertEqual(sum('Оплата коммунальных платежей' in row['purpose'] for row in first_week), 1)
+        self.assertTrue(rows[5]['scheduled'])
+        self.assertEqual(rows[5]['purpose'], 'Оформление рецептов')
+        repeated, _ = travel.build_monthly_rows(2026, 9, cal=cal, settings=settings, source_rows=rows)
+        self.assertEqual(repeated, rows)
         self.assertEqual(source[0]['date'], '05.08.2026')
+
+    def test_travel_schedule_preserves_original_rows_beyond_plan(self):
+        source = [{'date': '30.08.2026', 'frm': str(i), 'to': ''} for i in range(37)]
+        rows, note = travel.build_monthly_rows(2026, 9, cal=ProductionCalendar({}),
+                                               settings={'default_price': 35}, source_rows=source)
+        self.assertEqual([row['frm'] for row in rows if not row.get('scheduled')],
+                         [row['frm'] for row in source])
+        self.assertEqual([row['date'] for row in rows[-3:]], ['30.08.2026'] * 3)
+        self.assertIn('3 поездок сверх графика', note)
+
+    def test_travel_fill_schedule_reads_selected_report_before_using_target_period(self):
+        path = self.folder / 'travel.xlsx'
+        workbook = openpyxl.Workbook()
+        source = workbook.active
+        source.cell(1, 1, 'За АВГУСТ 2026 года')
+        source.cell(7, 1, 1)
+        source.cell(7, 3, 'Пункт А')
+        source.cell(7, 4, 'Пункт Б')
+        source.cell(8, 1, 2)
+        source.cell(8, 4, 'Пункт В')
+        workbook.save(path)
+        window = Mock(settings={'default_price': 35}, _source_path='')
+        window._finish_edit.return_value = True
+        window._collect_rows.return_value = []
+        window.trips_var.get.return_value = str(path)
+        window._selected_year.return_value = 2026
+        window._selected_month.return_value = 9
+
+        with patch.object(travel_storage, 'load_calendar', return_value=ProductionCalendar({})):
+            travel_gui.ProezdWindow._fill_schedule(window)
+            first = window._fill_table.call_args.args[0]
+            self.assertEqual([(row['date'], row['frm'], row['to']) for row in first[:2]],
+                             [('01.09.2026', 'Пункт А', 'Пункт Б'), ('01.09.2026', '', 'Пункт В')])
+            self.assertEqual(window._apply_source.call_args.args[1]['month_upper'], 'АВГУСТ')
+
+            window._source_path = str(path)
+            window._collect_rows.return_value = first
+            with patch.object(travel_gui.messagebox, 'askyesno', return_value=True), patch.object(travel, 'prepare') as read:
+                travel_gui.ProezdWindow._fill_schedule(window)
+                read.assert_not_called()
+        self.assertEqual(window._fill_table.call_args.args[0], first)
 
     def test_travel_export_replaces_full_size_tail_and_removes_backgrounds(self):
         rows = [{'date': '02.11.2026', 'frm': 'Пункт А', 'to': 'Пункт Б',

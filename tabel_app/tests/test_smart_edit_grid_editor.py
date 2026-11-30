@@ -1,0 +1,90 @@
+import sys
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.features.smart_edit.grid_editor import Editor
+from app.features.smart_edit.grid_engine import write_file
+
+
+class GridEditorTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk: {error}")
+        self.addCleanup(self.root.destroy)
+        self.root.geometry("850x500")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.actions = []
+        self.changes = 0
+
+    def make_editor(self, source):
+        def changed():
+            self.changes += 1
+
+        editor = Editor(self.root, source, self.actions, changed)
+        editor.pack(fill="both", expand=True)
+        self.root.update()
+        return editor
+
+    def test_xlsx_cell_editor_sheet_switch_range_format_and_save(self):
+        source = self.folder / "source.xlsx"
+        target = self.folder / "copy.xlsx"
+        workbook = Workbook()
+        workbook.active.title = "Январь"
+        workbook.active["A1"] = 7
+        workbook.create_sheet("Февраль")["A1"] = "Февраль"
+        workbook.save(source)
+
+        editor = self.make_editor(source)
+        editor.activate((0, 1))
+        editor.begin_edit("=")
+        self.root.update_idletasks()
+        self.assertTrue(editor.entry.winfo_ismapped())
+        editor.entry.insert("end", "A1*2")
+        editor.tabs.select(1)
+        self.root.update()
+        self.assertEqual(editor.value.get(), "Февраль")
+        self.assertEqual(self.actions[0]["value"], "=A1*2")
+        self.assertEqual(self.actions[0]["sheet"], "Январь")
+
+        editor.tabs.select(0)
+        self.root.update()
+        self.assertEqual(editor.value.get(), "=A1*2")
+        editor.address.set("A1:B1")
+        editor.go_to_address(None)
+        editor.toggle_format("bold")
+        editor.apply("set_col_width", col=1, width=24)
+        editor.insert(0)
+        self.assertEqual(self.changes, 4)
+        editor.reload()
+        self.assertEqual(editor.model.cell("Январь", 1, 1)["value"], "=A2*2")
+
+        write_file(source, target, self.actions)
+        saved = load_workbook(target)
+        self.addCleanup(saved.close)
+        self.assertEqual(saved["Январь"]["B2"].value, "=A2*2")
+        self.assertTrue(saved["Январь"]["A2"].font.bold)
+        self.assertTrue(saved["Январь"]["B2"].font.bold)
+        self.assertEqual(saved["Январь"].column_dimensions["B"].width, 24)
+        self.assertEqual(saved["Февраль"]["A1"].value, "Февраль")
+
+    def test_csv_formula_bar_and_pending_commit(self):
+        source = self.folder / "source.csv"
+        target = self.folder / "copy.csv"
+        source.write_text("A;B\n", encoding="utf-8")
+        editor = self.make_editor(source)
+        editor.activate((0, 1))
+        editor.formula.delete(0, "end")
+        editor.formula.insert(0, "001")
+        editor.flush()
+        self.assertEqual(self.changes, 1)
+        write_file(source, target, self.actions)
+        self.assertEqual(target.read_text(encoding="utf-8"), "A;001\n")

@@ -22,6 +22,10 @@ def validate_rules(rules):
             if not isinstance(rule.get('before_variants', []), list) or any(
                 not isinstance(v,str) or not v.strip() for v in rule.get('before_variants', [])):
                 raise ValueError('before_variants должен содержать непустые строки.')
+            if 'previous_after' in rule and (
+                not isinstance(rule['previous_after'], str) or not rule['previous_after'].strip()
+            ):
+                raise ValueError('previous_after должен содержать прежний текст дополнения.')
         rows = rules[key]
         if not rows or any(not isinstance(r.get('before'), str) or not r['before'].strip() or
                            not isinstance(r.get('after'), str) or not r['after'].strip() or
@@ -37,7 +41,13 @@ def locate(text, fragment):
 
 def locate_before(text, rule):
     fragments = [rule['before']] + rule.get('before_variants', [])
-    found = {(m.start(),m.end()):m for fragment in fragments for m in locate(text,fragment)}
+    previous = locate(text, rule['previous_after']) if 'previous_after' in rule else []
+    found = {m.span(): m for m in previous}
+    for fragment in fragments:
+        for match in locate(text, fragment):
+            # В готовом договоре старый пункт оплаты может включать текст черновика.
+            if not any(m.start() <= match.start() and match.end() <= m.end() for m in previous):
+                found[match.span()] = match
     return [found[key] for key in sorted(found)]
 
 
@@ -83,7 +93,12 @@ def transform(raw, kind, rules):
     # Оплата и блоки подписи в договорах на допуслуги могли быть заполнены
     # независимо. Для каждой строки по-прежнему требуется полное совпадение.
     if kind != 'additional' and len(draft_rules) != len(rules[kind]):
-        raise ValueError('Часть дополнений уже внесена. Требуется ручная проверка.')
+        payment = rules[kind][0]
+        previous = payment.get('previous_after')
+        # Готовый платный договор можно обновить, сохранив обе заполненные подписи.
+        if not (kind == 'paid' and draft_rules == [payment] and previous
+                and len(locate(text, previous)) == payment['count']):
+            raise ValueError('Часть дополнений уже внесена. Требуется ручная проверка.')
     result = raw
     for rule in draft_rules:
         # При замене справа налево смещения слева остаются действительными.

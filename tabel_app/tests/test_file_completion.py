@@ -7,6 +7,12 @@ import zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from app.features.file_completion import rtf, service
 RULES=json.loads((Path(__file__).resolve().parents[1]/'app/features/file_completion/data/rules.json').read_text(encoding='utf-8'))
+PAYMENT_TEXT = (
+    'Заказчик осуществляет оплату услуг ежемесячно, не позднее 15-го числа месяца, следующего '
+    'за месяцем оказания социальных услуг, путем внесения наличных денежных средств в кассу '
+    'Исполнителя через уполномоченных работников Исполнителя.  Оплата услуг за декабрь '
+    'осуществляется в размере 100% предоплаты не позднее 15 декабря соответствующего года'
+)
 
 def document(kind):
     title='Договор о предоставлении дополнительных социальных услуг' if kind=='additional' else 'Договор о предоставлении социальных услуг'
@@ -20,6 +26,63 @@ def document(kind):
     return ('{\\rtf1\\ansi\\ansicpg1251\\uc1 '+rtf.escape(text)+'}').encode('ascii')
 
 class CompletionTests(unittest.TestCase):
+    def test_payment_text_replaces_numbered_clause(self):
+        for kind, number in (('paid', 11), ('additional', 12)):
+            rule = RULES[kind][0]
+            sources = [rule['before'], *rule.get('before_variants', []), rule['previous_after']]
+            for index, source in enumerate(sources):
+                with self.subTest(kind=kind, source=index):
+                    raw = document(kind)
+                    text, _ = rtf.parse(raw)
+                    match, = service.locate(text, rule['before'])
+                    raw = rtf.replace(raw, *match.span(), f'{number}. {source}')
+                    if source == rule['previous_after']:
+                        # Договор мог быть полностью дополнен в предыдущей версии.
+                        for signature in RULES[kind][1:]:
+                            parsed = rtf.parse(raw)
+                            for item in reversed(service.locate(parsed[0], signature['before'])):
+                                raw = rtf.replace(raw, *item.span(), signature['after'], parsed)
+
+                    result, status, diff = service.transform(raw, kind, RULES)
+                    self.assertEqual(status, 'Готов к сохранению')
+                    self.assertTrue(diff)
+                    expected = text.replace(rule['before'], f'{number}. {PAYMENT_TEXT}')
+                    for signature in RULES[kind][1:]:
+                        expected = expected.replace(signature['before'], signature['after'])
+                    self.assertEqual(rtf.parse(result)[0], expected)
+                    self.assertEqual(service.transform(result, kind, RULES),
+                                     (result, 'Уже готов — пропущен', ''))
+
+    def test_saved_standard_payment_updates_without_overwriting_custom_rules(self):
+        from unittest.mock import patch
+        from app.features.file_completion import storage
+
+        for kind in ('additional', 'paid'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory, patch(
+                'app.core.storage.app_base_dir', return_value=directory
+            ):
+                folder = Path(directory) / 'data/file_completion'
+                folder.mkdir(parents=True)
+                path = folder / 'rules.json'
+                payment, signature, authority = RULES[kind]
+                saved_payment = {key: payment[key] for key in ('before', 'count')}
+                saved_payment['after'] = payment['previous_after']
+                saved_signature = dict(signature, after='Подпись директора по настройкам.')
+                existing = {kind: [saved_payment, saved_signature, authority]}
+                path.write_text(json.dumps(existing), encoding='utf-8')
+
+                loaded = storage.load_rules()
+                self.assertEqual(loaded[kind], [payment, saved_signature, authority])
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')), existing)
+                result, _, _ = service.transform(document(kind), kind, loaded)
+                result_text, _ = rtf.parse(result)
+                self.assertIn(PAYMENT_TEXT, result_text)
+                self.assertEqual(result_text.count(saved_signature['after']), 2)
+
+                saved_payment['after'] = 'Согласованный порядок оплаты.'
+                path.write_text(json.dumps(existing), encoding='utf-8')
+                self.assertEqual(storage.load_rules()[kind][0]['after'], saved_payment['after'])
+
     def test_types_roundtrip_and_idempotency(self):
         for kind in service.TYPES:
             raw=document(kind)

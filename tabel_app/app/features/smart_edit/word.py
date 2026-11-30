@@ -126,7 +126,7 @@ def _location_number(first, count):
     return str(first) if count == 1 else f"{first}–{first + count - 1}"
 
 
-def _paragraphs(root, *, odt):
+def _paragraph_nodes(root, *, odt):
     if odt:
         paragraph_tags = (_TEXT + "p", _TEXT + "h")
         table_tag, row_tag, cell_tag = (_TABLE + tag for tag in ("table", "table-row", "table-cell"))
@@ -167,12 +167,17 @@ def _paragraphs(root, *, odt):
                 number = count((location, "paragraph"))
                 caption = "абзац" if location else "Абзац"
                 key = f"{location}{caption} {number}"
-                yield key, list(_odt_slots(node) if odt else _docx_slots(node))
+                yield key, node
                 yield from walk(node, key + " / ")
             else:
                 yield from walk(node, location)
 
     return walk(root)
+
+
+def _paragraphs(root, *, odt):
+    slots = _odt_slots if odt else _docx_slots
+    return ((key, list(slots(node))) for key, node in _paragraph_nodes(root, odt=odt))
 
 
 def _read(archive, path):

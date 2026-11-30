@@ -107,7 +107,7 @@ class SheetTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 write_file(source, output, {address: "Запрещено"})
 
-    def test_rejects_same_file_and_legacy_xls(self):
+    def test_rejects_same_file_and_invalid_xls(self):
         source = self.folder / "source.xls"
         source.write_bytes(b"template")
         with self.assertRaises(ValueError):

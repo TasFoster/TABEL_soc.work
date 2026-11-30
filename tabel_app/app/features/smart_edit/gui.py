@@ -11,12 +11,13 @@ from app.core import checklist_gui, feedback
 from . import FEATURE_KEY, FEATURE_TITLE, service
 
 FILE_TYPES = (
-    ("Поддерживаемые файлы", "*.docx *.odt *.xlsx *.ods *.csv"),
+    ("Поддерживаемые файлы", "*.docx *.odt *.xlsx *.xls *.ods *.csv"),
     ("Текстовые документы", "*.docx *.odt"),
-    ("Электронные таблицы", "*.xlsx *.ods *.csv"),
+    ("Электронные таблицы", "*.xlsx *.xls *.ods *.csv"),
+    ("Лист Microsoft Excel 97–2003", "*.xls"),
     ("Все файлы", "*"),
 )
-HELP = """1. Откройте документ DOCX или ODT либо таблицу XLSX, ODS или CSV.
+HELP = """1. Откройте документ DOCX или ODT либо таблицу XLSX, XLS, ODS или CSV.
 2. Внесите правки в документе или сетке таблицы. Результат виден в рабочей области.
 3. Нажмите «Сохранить копию…» и укажите имя отдельного файла.
 4. Откройте копию в Word, Excel или LibreOffice и проверьте результат.
@@ -74,7 +75,7 @@ class SmartEditWindow(tk.Toplevel):
 
         self.workspace = ttk.Frame(self, padding=(8, 0))
         self.workspace.pack(fill="both", expand=True)
-        self.empty = ttk.Label(self.workspace, text="DOCX, ODT, XLSX, ODS, CSV")
+        self.empty = ttk.Label(self.workspace, text="DOCX, ODT, XLSX, XLS, ODS, CSV")
         self.empty.place(relx=0.5, rely=0.5, anchor="center")
 
         self.template_name.trace_add("write", self.update_buttons)
@@ -171,8 +172,7 @@ class SmartEditWindow(tk.Toplevel):
             return
         path = Path(source)
         try:
-            if path.suffix.lower() not in {".docx", ".odt", ".xlsx", ".ods", ".csv"}:
-                raise ValueError("Поддерживаются DOCX, ODT, XLSX, ODS и CSV.")
+            service._adapter(path)
             self.replace_editor(path, [])
         except (OSError, ValueError) as error:
             self.show_error("Открытие файла", error)

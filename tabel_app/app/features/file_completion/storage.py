@@ -10,14 +10,20 @@ def load_rules():
     if path.exists():
         # Новые типы доступны после обновления, прежние пользовательские правки сохраняются.
         custom = json.loads(path.read_text(encoding='utf-8'))
-        for kind in ('additional_act', 'additional'):
+        for kind in ('additional_act', 'additional', 'paid'):
+            standard = defaults[kind][0]
             for rule in custom.get(kind, []):
-                standard = defaults[kind][0]
-                if rule.get('before') == standard['before']:
+                if rule.get('before') != standard['before']:
+                    continue
+                if standard.get('before_variants'):
                     variants = rule.setdefault('before_variants', [])
-                    for variant in standard.get('before_variants', []):
+                    for variant in standard['before_variants']:
                         if variant not in variants:
                             variants.append(variant)
+                previous = standard.get('previous_after')
+                if previous and rule.get('after') in (previous, standard['after']):
+                    rule['after'] = standard['after']
+                    rule.setdefault('previous_after', previous)
         if 'additional' in custom:
             rows = custom['additional']
             for standard in defaults['additional']:

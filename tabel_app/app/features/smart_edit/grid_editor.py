@@ -42,8 +42,12 @@ class Editor(ttk.Frame):
             self.alignment.set("Выравнивание")
             self.alignment.pack(side="left", padx=4)
             self.alignment.bind("<<ComboboxSelected>>", self.change_alignment)
-        ttk.Button(toolbar, text="+ Строка", command=lambda: self.insert(0)).pack(side="left")
-        ttk.Button(toolbar, text="+ Столбец", command=lambda: self.insert(1)).pack(side="left")
+        self.insert_buttons = (
+            ttk.Button(toolbar, text="+ Строка", command=lambda: self.insert(0)),
+            ttk.Button(toolbar, text="+ Столбец", command=lambda: self.insert(1)),
+        )
+        for button in self.insert_buttons:
+            button.pack(side="left")
         if not self.csv:
             ttk.Button(toolbar, text="Ширина столбца…", command=self.change_width).pack(side="left")
 
@@ -110,6 +114,8 @@ class Editor(ttk.Frame):
         if not names:
             raise ValueError("В файле нет листов.")
         self.model = model
+        for button in self.insert_buttons:
+            button.configure(state="normal" if model.can_insert else "disabled")
         self.extents = {}
         self.widths = {}
         self.dismiss_entry()
@@ -148,7 +154,7 @@ class Editor(ttk.Frame):
                 min(max_cols, max(14, cols + 5, self.active[1] + 5, self.first[1] + 5)))
 
     def limits(self):
-        return 1048576, 16384
+        return self.model.limits
 
     def col_pixels(self, col):
         key = self.sheet, col

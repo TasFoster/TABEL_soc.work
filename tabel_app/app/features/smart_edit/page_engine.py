@@ -271,6 +271,7 @@ def _table_coordinates(body, odt):
     )
     coordinates = {}
     for table_id, table in enumerate(body.iter(table_tag)):
+        parent = coordinates.get(next(table.iterancestors(cell_tag), None))
         row_index = 0
         vertical = {}
         for row in table.iterdescendants(row_tag):
@@ -282,6 +283,8 @@ def _table_coordinates(body, odt):
                 if cell.tag not in (cell_tag, _TABLE + "covered-table-cell"):
                     continue
                 info = {"table": (table_id, row_index, column_index)}
+                if parent is not None:
+                    info["table_parent"] = parent
                 if odt:
                     info["colspan"] = int(cell.get(_TABLE + "number-columns-spanned", "1"))
                     info["rowspan"] = int(cell.get(_TABLE + "number-rows-spanned", "1"))

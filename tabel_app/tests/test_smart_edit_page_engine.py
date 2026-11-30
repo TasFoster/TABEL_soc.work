@@ -106,6 +106,22 @@ class PageEngineTests(unittest.TestCase):
             self.assertEqual(props.getAttribute("marginleft"), "2cm")
             self.assert_parts(source, target, "content.xml")
 
+    def test_nested_tables_reference_the_enclosing_cell(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "source.docx"
+            doc = Document()
+            cell = doc.add_table(rows=1, cols=2).cell(0, 1)
+            cell.text = "Снаружи"
+            nested = cell.add_table(rows=1, cols=1)
+            nested.cell(0, 0).text = "Внутри"
+            doc.save(source)
+            outer, inner = (
+                entry for entry in page_engine.read_file(source) if entry["text"]
+            )
+            self.assertEqual(outer["table"], (0, 0, 1))
+            self.assertEqual(inner["table"], (1, 0, 0))
+            self.assertEqual(inner["table_parent"]["table"], outer["table"])
+
     def test_conflict_does_not_replace_existing_destination(self):
         with TemporaryDirectory() as directory:
             source = Path(directory) / "source.docx"

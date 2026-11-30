@@ -101,7 +101,7 @@ def upgrade_actions(path, edits):
                 row, column = coordinate_to_tuple(address)
             except (KeyError, ValueError, IndexError) as exc:
                 raise ValueError(f"Некорректный адрес ячейки: {key}") from exc
-            actions.append(dict(type="set_cell", sheet=sheet, row=row - 1, col=column - 1, value=updated))
+            actions.append(dict(type="set_cell", sheet=sheet, row=row - 1, col=column - 1, value=updated, before=previous))
         else:
             actions.append(dict(paragraph=indexes[key], start=0, end=len(previous), before=previous, text=updated))
     return actions

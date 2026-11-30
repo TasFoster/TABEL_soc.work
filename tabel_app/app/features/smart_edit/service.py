@@ -6,6 +6,7 @@ import os
 import sqlite3
 import tempfile
 from contextlib import closing, contextmanager
+from difflib import SequenceMatcher
 from pathlib import Path
 from zipfile import BadZipFile
 
@@ -103,7 +104,12 @@ def upgrade_actions(path, edits):
                 raise ValueError(f"Некорректный адрес ячейки: {key}") from exc
             actions.append(dict(type="set_cell", sheet=sheet, row=row - 1, col=column - 1, value=updated, before=previous))
         else:
-            actions.append(dict(paragraph=indexes[key], start=0, end=len(previous), before=previous, text=updated))
+            # Идём с конца, чтобы более ранние фрагменты сохраняли координаты и оформление.
+            for kind, start, end, new_start, new_end in reversed(
+                    SequenceMatcher(None, previous, updated, autojunk=False).get_opcodes()):
+                if kind != "equal":
+                    actions.append(dict(paragraph=indexes[key], start=start, end=end,
+                                        before=previous[start:end], text=updated[new_start:new_end]))
     return actions
 
 

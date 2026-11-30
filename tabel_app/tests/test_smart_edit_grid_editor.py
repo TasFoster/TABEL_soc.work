@@ -4,11 +4,14 @@ import tkinter as tk
 import unittest
 from pathlib import Path
 
+from odf.opendocument import OpenDocumentSpreadsheet
+from odf.table import Table, TableCell, TableRow
+from odf.text import P
 from openpyxl import Workbook, load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.features.smart_edit.grid_editor import Editor
-from app.features.smart_edit.grid_engine import write_file
+from app.features.smart_edit.grid_engine import open_grid, write_file
 
 
 class GridEditorTests(unittest.TestCase):
@@ -88,3 +91,26 @@ class GridEditorTests(unittest.TestCase):
         self.assertEqual(self.changes, 1)
         write_file(source, target, self.actions)
         self.assertEqual(target.read_text(encoding="utf-8"), "A;001\n")
+
+    def test_ods_cell_entry_and_italic(self):
+        source = self.folder / "source.ods"
+        target = self.folder / "copy.ods"
+        document = OpenDocumentSpreadsheet()
+        table, row = Table(name="Лист"), TableRow()
+        cell = TableCell(valuetype="string")
+        cell.addElement(P(text="Дата"))
+        row.addElement(cell)
+        table.addElement(row)
+        document.spreadsheet.addElement(table)
+        document.save(str(source))
+
+        editor = self.make_editor(source)
+        self.assertEqual(editor.value.get(), "Дата")
+        editor.activate((0, 1))
+        editor.begin_edit("=1+1")
+        editor.flush()
+        editor.toggle_format("italic")
+        write_file(source, target, self.actions)
+        cell = open_grid(target).cell("Лист", 0, 1)
+        self.assertEqual(cell["value"], "=1+1")
+        self.assertTrue(cell["italic"])

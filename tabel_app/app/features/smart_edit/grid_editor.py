@@ -340,7 +340,8 @@ class Editor(ttk.Frame):
     def keypress(self, event):
         directions = {"Up": (-1, 0), "Down": (1, 0), "Left": (0, -1), "Right": (0, 1)}
         if event.keysym in directions:
-            self.move(*directions[event.keysym], extend=bool(event.state & 1))
+            if self.commit_pending():
+                self.move(*directions[event.keysym], extend=bool(event.state & 1))
         elif event.keysym in {"Return", "F2"}:
             self.begin_edit()
         elif event.keysym in {"Delete", "BackSpace"}:

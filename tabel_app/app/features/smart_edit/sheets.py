@@ -480,6 +480,13 @@ def inspect_file(path):
     kind = path.suffix.lower()
     if kind == ".csv":
         return _inspect_csv(path)
+    if kind == ".xls":
+        from .grid_engine import open_grid
+
+        result = {}
+        for address, value in open_grid(path).backend.values():
+            _remember(result, address, value)
+        return result
     if kind in {".xlsx", ".ods"}:
         with ZipFile(path) as package:
             if kind == ".xlsx":
@@ -494,7 +501,16 @@ def write_file(source, destination, changes):
     if source.resolve() == destination.resolve() or (destination.exists() and destination.samefile(source)):
         raise ValueError("Выберите отдельный файл для сохранения результата.")
     kind = source.suffix.lower()
-    if not changes and kind in {".csv", ".xlsx", ".ods"}:
+    if kind == ".xls":
+        from .grid_engine import open_grid, write_file as write_grid
+
+        grid = open_grid(source)
+        actions = [dict(type="set_cell", sheet=sheet, row=row - 1, col=col - 1, value=value,
+                        value_type="text" if value.startswith("=") else None)
+                   for sheet, cells in _sheet_changes(changes, grid.sheet_names).items()
+                   for (row, col), value in cells.items()]
+        write_grid(source, destination, actions)
+    elif not changes and kind in {".csv", ".xlsx", ".ods"}:
         destination.write_bytes(source.read_bytes())
     elif kind == ".csv":
         _write_csv(source, destination, changes)

@@ -3,6 +3,9 @@ import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import xlwt
 
 from odf.opendocument import OpenDocumentSpreadsheet
 from odf.table import Table, TableCell, TableRow
@@ -12,6 +15,7 @@ from openpyxl import Workbook, load_workbook
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.features.smart_edit.grid_editor import Editor
 from app.features.smart_edit.grid_engine import open_grid, write_file
+from app.features.smart_edit.gui import FILE_TYPES, SmartEditWindow
 
 
 class GridEditorTests(unittest.TestCase):
@@ -78,6 +82,29 @@ class GridEditorTests(unittest.TestCase):
         self.assertTrue(saved["Январь"]["B2"].font.bold)
         self.assertEqual(saved["Январь"].column_dimensions["B"].width, 24)
         self.assertEqual(saved["Февраль"]["A1"].value, "Февраль")
+
+    def test_xls_opens_from_file_dialog_and_saves_grid_edit(self):
+        source = self.folder / "source.xls"
+        target = self.folder / "copy.xls"
+        book = xlwt.Workbook()
+        book.add_sheet("Лист").write(0, 0, "Исходное")
+        book.add_sheet("Примечание").write(0, 0, "Второй лист")
+        book.save(str(source))
+        with patch("app.features.smart_edit.service.feature_data_dir", return_value=self.folder):
+            window = SmartEditWindow(self.root)
+        with patch("app.features.smart_edit.gui.filedialog.askopenfilename", return_value=str(source)) as dialog:
+            window.open_source()
+        self.assertEqual(dialog.call_args.kwargs["filetypes"], FILE_TYPES)
+        self.assertIn("*.xls", FILE_TYPES[0][1].split())
+        self.assertEqual(window.editor.value.get(), "Исходное")
+        window.editor.begin_edit("Изменено")
+        self.assertTrue(all(button.instate(("disabled",)) for button in window.editor.insert_buttons))
+        with patch("app.features.smart_edit.gui.filedialog.asksaveasfilename", return_value=str(target)) as dialog:
+            window.save_copy()
+        self.assertEqual(dialog.call_args.kwargs["defaultextension"], ".xls")
+        result = open_grid(target)
+        self.assertEqual(result.cell("Лист", 0, 0)["value"], "Изменено")
+        self.assertEqual(result.cell("Примечание", 0, 0)["value"], "Второй лист")
 
     def test_csv_formula_bar_and_pending_commit(self):
         source = self.folder / "source.csv"

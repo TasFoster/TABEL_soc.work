@@ -86,6 +86,8 @@ class Grid:
     def __init__(self, backend):
         self.backend = backend
         self.sheet_names = list(backend.sheets)
+        self.limits = getattr(backend, "limits", (_MAX_ROWS, _MAX_COLS))
+        self.can_insert = getattr(backend, "can_insert", True)
 
     def dimensions(self, sheet):
         return self.backend.dimensions(sheet)
@@ -97,24 +99,25 @@ class Grid:
         return self.backend.width(sheet, col + 1)
 
     def apply(self, actions):
+        max_rows, max_cols = self.limits
         for action in actions:
             name = action.get("sheet", self.sheet_names[0] if self.sheet_names else "")
             if name not in self.backend.sheets:
                 raise ValueError(f"Лист не найден: {name}")
             kind = action["type"]
             if kind == "set_cell":
-                row = _integer(action, "row", 0, _MAX_ROWS - 1)
-                col = _integer(action, "col", 0, _MAX_COLS - 1)
+                row = _integer(action, "row", 0, max_rows - 1)
+                col = _integer(action, "col", 0, max_cols - 1)
                 if "before" in action:
                     actual = self.cell(name, row, col)["value"]
                     if str(actual) not in {str(action["before"]), str(action["value"])}:
                         raise ValueError(f"Изменилось исходное значение ячейки {xmlfiles._addr(row + 1, col + 1)}.")
                 self.backend.set_cell(name, row + 1, col + 1, action["value"], action.get("value_type"))
             elif kind == "format_range":
-                row = _integer(action, "row", 0, _MAX_ROWS - 1)
-                col = _integer(action, "col", 0, _MAX_COLS - 1)
-                end_row = _integer(action, "end_row", row, _MAX_ROWS - 1)
-                end_col = _integer(action, "end_col", col, _MAX_COLS - 1)
+                row = _integer(action, "row", 0, max_rows - 1)
+                col = _integer(action, "col", 0, max_cols - 1)
+                end_row = _integer(action, "end_row", row, max_rows - 1)
+                end_col = _integer(action, "end_col", col, max_cols - 1)
                 if (end_row - row + 1) * (end_col - col + 1) > xmlfiles._MAX_CELLS:
                     raise ValueError("Слишком большой диапазон ячеек.")
                 style = action["format"]
@@ -122,7 +125,7 @@ class Grid:
                 self.backend.format_range(name, row + 1, col + 1, end_row + 1, end_col + 1, style)
             elif kind in {"insert_rows", "insert_cols"}:
                 axis = "row" if kind == "insert_rows" else "col"
-                limit = _MAX_ROWS if axis == "row" else _MAX_COLS
+                limit = max_rows if axis == "row" else max_cols
                 first = _integer(action, axis, 0, limit - 1) + 1
                 count = _integer({"count": action.get("count", 1)}, "count", 1, limit - first + 1)
                 extent = self.dimensions(name)[axis == "col"]
@@ -130,7 +133,7 @@ class Grid:
                     raise ValueError("Вставка выходит за пределы листа.")
                 self.backend.insert(name, axis, first, count)
             elif kind == "set_col_width":
-                col = _integer(action, "col", 0, _MAX_COLS - 1)
+                col = _integer(action, "col", 0, max_cols - 1)
                 width = float(action["width"])
                 if not 0 < width <= 255:
                     raise ValueError("Некорректная ширина столбца.")
@@ -141,6 +144,10 @@ class Grid:
 
 def open_grid(path):
     path = Path(path)
+    if path.suffix.lower() == ".xls":
+        from .xls_grid import XlsGrid
+
+        return Grid(XlsGrid(path, _input))
     if path.suffix.lower() == ".csv":
         return Grid(_CSV(path))
     if path.suffix.lower() not in {".xlsx", ".ods"}:
@@ -163,11 +170,11 @@ def write_file(source, destination, actions):
     if source.resolve() == destination.resolve() or (destination.exists() and destination.samefile(source)):
         raise ValueError("Выберите отдельный файл для сохранения результата.")
     kind = source.suffix.lower()
-    if kind not in {".csv", ".xlsx", ".ods"}:
+    if kind not in {".csv", ".xls", ".xlsx", ".ods"}:
         raise ValueError(f"Формат таблицы не поддерживается: {kind}")
     if not actions:
         destination.write_bytes(source.read_bytes())
-    elif kind == ".csv":
+    elif kind in {".csv", ".xls"}:
         grid = open_grid(source)
         grid.apply(actions)
         grid.backend.save(destination)

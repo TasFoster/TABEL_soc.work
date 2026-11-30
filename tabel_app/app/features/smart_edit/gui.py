@@ -130,7 +130,8 @@ class SmartEditWindow(tk.Toplevel):
                 self.on_change()
 
         try:
-            editor = module.Editor(frame, path, actions, on_change)
+            with service._document_errors():
+                editor = module.Editor(frame, path, actions, on_change)
             editor.pack(fill="both", expand=True)
         except Exception:
             frame.destroy()

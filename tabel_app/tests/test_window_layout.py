@@ -152,13 +152,16 @@ class WindowLayoutTest(unittest.TestCase):
         another = self.folder / "другой.csv"
         source.write_text("5;Москва\n", encoding="utf-8")
         another.write_text("5;Воронеж\n", encoding="utf-8")
+        broken = self.folder / "повреждённый.xlsx"
+        broken.write_bytes(b"incorrect ZIP data")
         smart_gui.service.save_template("Конфликт", source, [
             {"key": "B1", "before": "Казань", "after": "Тула"},
         ])
         window = smart_gui.open_smart_edit(self.root)
         self.addCleanup(window.destroy)
-        with (patch.object(smart_gui.filedialog, "askopenfilename", side_effect=[str(source), str(another)]),
-              patch.object(smart_gui.messagebox, "askyesno", side_effect=[False, True]) as confirm,
+        with (patch.object(smart_gui.filedialog, "askopenfilename",
+                           side_effect=[str(source), str(another), str(broken)]),
+              patch.object(smart_gui.messagebox, "askyesno", side_effect=[False, True, True]) as confirm,
               patch.object(smart_gui.messagebox, "showerror") as error):
             window.open_source()
             self.root.update()
@@ -176,6 +179,11 @@ class WindowLayoutTest(unittest.TestCase):
             self.assertIs(window.editor, editor)
             self.assertEqual(window.editor.formula.get(), "12")
             self.assertEqual(window.actions[0]["value"], "12")
+
+            window.open_source()
+            self.assertEqual(error.call_count, 2)
+            self.assertIs(window.editor, editor)
+            self.assertEqual(window.path, source)
 
     def test_act_editor_uses_current_fields_on_each_batch(self):
         act_gui.open_editor(self.root)

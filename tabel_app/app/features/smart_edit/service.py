@@ -12,7 +12,7 @@ from zipfile import BadZipFile
 from lxml.etree import XMLSyntaxError
 
 from ...core.storage import feature_data_dir
-from . import sheets, word
+from . import grid_engine, page_engine, sheets, word
 
 
 def _adapter(path):
@@ -38,8 +38,13 @@ def inspect_file(path):
 
 
 def _validate(edits):
+    if not isinstance(edits, (tuple, list)):
+        raise ValueError("Повреждён список действий шаблона.")
     result = []
     for edit in edits:
+        if isinstance(edit, dict) and ("type" in edit or "paragraph" in edit):
+            result.append(dict(edit))
+            continue
         if not isinstance(edit, dict) or not all(isinstance(edit.get(k), str)
                                                   for k in ("key", "before", "after")):
             raise ValueError("Повреждена запись правки.")
@@ -70,6 +75,38 @@ def _replay(values, edits, *, allow_blank_cells=False):
     return updated
 
 
+def upgrade_actions(path, edits):
+    """Перевести шаблон 1.8.33 в операции визуального редактора на выбранном файле."""
+    edits = _validate(edits)
+    if not any("key" in edit for edit in edits):
+        return edits
+    if any("key" not in edit for edit in edits):
+        raise ValueError("Шаблон содержит несовместимые версии действий.")
+    values = inspect_file(path)
+    is_sheet = _adapter(path) is sheets
+    if is_sheet:
+        from openpyxl.utils.cell import coordinate_to_tuple
+        sheet_names = grid_engine.open_grid(path).sheet_names
+    else:
+        indexes = page_engine.legacy_indexes(path)
+    actions = []
+    for edit in edits:
+        key = edit["key"]
+        previous = values.get(key, "")
+        values = _replay(values, [edit], allow_blank_cells=is_sheet)
+        updated = values[key]
+        if is_sheet:
+            sheet, address = (sheet_names[0], key) if Path(path).suffix.lower() == ".csv" else key.rsplit("!", 1)
+            try:
+                row, column = coordinate_to_tuple(address)
+            except (KeyError, ValueError, IndexError) as exc:
+                raise ValueError(f"Некорректный адрес ячейки: {key}") from exc
+            actions.append(dict(type="set_cell", sheet=sheet, row=row - 1, col=column - 1, value=updated))
+        else:
+            actions.append(dict(paragraph=indexes[key], start=0, end=len(previous), before=previous, text=updated))
+    return actions
+
+
 def preview_edits(path, edits):
     return _replay(inspect_file(path), edits, allow_blank_cells=_adapter(path) is sheets)
 
@@ -80,14 +117,13 @@ def apply_edits(path, dest, edits):
         raise ValueError("Сохраните результат в отдельный файл.")
     if source.suffix.lower() != target.suffix.lower():
         raise ValueError("Расширение копии должно совпадать с расширением исходного файла.")
-    values = inspect_file(source)
-    updated = _replay(values, edits, allow_blank_cells=_adapter(source) is sheets)
-    changes = {key: value for key, value in updated.items() if values.get(key, "") != value}
+    actions = upgrade_actions(source, edits)
+    engine = page_engine if _adapter(source) is word else grid_engine
     with tempfile.NamedTemporaryFile(dir=target.parent, suffix=target.suffix, delete=False) as temp:
         temporary = Path(temp.name)
     try:
         with _document_errors():
-            _adapter(source).write_file(source, temporary, changes)
+            engine.write_file(source, temporary, actions)
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)

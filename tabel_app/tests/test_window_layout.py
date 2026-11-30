@@ -117,29 +117,26 @@ class WindowLayoutTest(unittest.TestCase):
             button.invoke()
             self.root.update()
 
-        def edit(value):
-            window.after_text.delete("1.0", "end")
-            window.after_text.insert("1.0", value)
+        def edit(row, column, value):
+            window.editor.activate((row, column))
+            window.editor.formula.delete(0, "end")
+            window.editor.formula.insert(0, value)
 
         with (patch.object(smart_gui.filedialog, "askopenfilename", side_effect=[str(source), str(another)]),
               patch.object(smart_gui.filedialog, "asksaveasfilename", return_value=str(target)),
-              patch.object(smart_gui.simpledialog, "askstring", side_effect=["Сумма", "c2", "Сумма"]),
+              patch.object(smart_gui.simpledialog, "askstring", side_effect=["Сумма", "Сумма"]),
               patch.object(smart_gui.messagebox, "askyesno", return_value=True) as confirm,
               patch.object(smart_gui.messagebox, "showerror") as error):
             activate("Открыть файл…")
-            window.query.set("A2")
-            self.root.update()
-            edit("12")
+            self.assert_buttons_fit(window)
+            edit(1, 0, "12")
             activate("Сохранить шаблон…")
 
             activate("Открыть файл…")
-            activate("Загрузить шаблон")
-            window.query.set("A2")
-            self.root.update()
-            self.assertEqual(window.after_text.get("1.0", "end-1c"), "12")
-            activate("Указать ячейку…")
-            self.assertEqual(window.active_key, "C2")
-            edit("Да")
+            activate("Применить шаблон")
+            window.editor.activate((1, 0))
+            self.assertEqual(window.editor.formula.get(), "12")
+            edit(1, 2, "Да")
             activate("Сохранить шаблон…")
             activate("Сохранить копию…")
             confirm.assert_called_once()
@@ -147,7 +144,38 @@ class WindowLayoutTest(unittest.TestCase):
         self.assertEqual(smart_gui.service.inspect_file(another)["A2"], "5")
         data = smart_gui.service.inspect_file(target)
         self.assertEqual([data[key] for key in ("A2", "B2", "C2")], ["12", "Воронеж", "Да"])
-        self.assertEqual({edit["key"] for edit in smart_gui.service.load_template("Сумма")}, {"A2", "C2"})
+        actions = smart_gui.service.load_template("Сумма")
+        self.assertEqual([(edit["row"], edit["col"]) for edit in actions], [(1, 0), (1, 2)])
+
+    def test_smart_edit_preserves_changes_if_switch_is_cancelled_or_template_conflicts(self):
+        source = self.folder / "исходный.csv"
+        another = self.folder / "другой.csv"
+        source.write_text("5;Москва\n", encoding="utf-8")
+        another.write_text("5;Воронеж\n", encoding="utf-8")
+        smart_gui.service.save_template("Конфликт", source, [
+            {"key": "B1", "before": "Казань", "after": "Тула"},
+        ])
+        window = smart_gui.open_smart_edit(self.root)
+        self.addCleanup(window.destroy)
+        with (patch.object(smart_gui.filedialog, "askopenfilename", side_effect=[str(source), str(another)]),
+              patch.object(smart_gui.messagebox, "askyesno", side_effect=[False, True]) as confirm,
+              patch.object(smart_gui.messagebox, "showerror") as error):
+            window.open_source()
+            self.root.update()
+            editor = window.editor
+            editor.formula.delete(0, "end")
+            editor.formula.insert(0, "12")
+            window.open_source()
+            self.assertIs(window.editor, editor)
+            self.assertEqual(window.path, source)
+
+            window.template_name.set("Конфликт")
+            window.apply_button.invoke()
+            self.assertEqual(confirm.call_count, 2)
+            error.assert_called_once()
+            self.assertIs(window.editor, editor)
+            self.assertEqual(window.editor.formula.get(), "12")
+            self.assertEqual(window.actions[0]["value"], "12")
 
     def test_act_editor_uses_current_fields_on_each_batch(self):
         act_gui.open_editor(self.root)

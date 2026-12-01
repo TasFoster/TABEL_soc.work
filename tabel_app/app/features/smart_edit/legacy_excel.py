@@ -37,6 +37,7 @@ try {
     $book = $excel.Workbooks.Open($env:TABEL_CONVERT_SOURCE, 0, $true,
         [Type]::Missing, '', '', $true)
     try {
+        if ($env:TABEL_CONVERT_FORMAT -eq "56") { $excel.CalculateFull() }
         $book.SaveAs($env:TABEL_CONVERT_TARGET, [int]$env:TABEL_CONVERT_FORMAT)
     } finally {
         $book.Close($false)

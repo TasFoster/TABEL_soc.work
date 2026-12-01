@@ -69,7 +69,9 @@ class LegacyExcelTest(unittest.TestCase):
             self.assertEqual(sheet.cell_value(0, 1), 18)
             self.assertEqual(sheet.merged_cells, [(1, 2, 0, 2)])
             font_index = book.xf_list[sheet.cell_xf_index(0, 0)].font_index
-            self.assertTrue(book.font_list[font_index].bold)
+            # BIFF8 stores bold styling as font weight. Calc sets weight 700
+            # without writing the redundant bold bit read by xlrd.
+            self.assertGreaterEqual(book.font_list[font_index].weight, 700)
         grid = grid_engine.open_grid(target)
         self.assertEqual(grid.cell("Реестр", 0, 1)["value"], "=A1*2")
         with self.assertRaises(ValueError):

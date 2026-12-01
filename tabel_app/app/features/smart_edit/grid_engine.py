@@ -178,7 +178,7 @@ def write_file(source, destination, actions):
         with legacy_excel.open_as_xlsx(source) as converted:
             work = converted.parent
             edited = work / "result.xlsx"
-            _write_package(converted, edited, ".xlsx", actions, legacy_excel.LIMITS)
+            _write_package(converted, edited, ".xlsx", actions, legacy_excel.LIMITS, clear_cached_results=True)
             result = legacy_excel.convert(edited, work / "export", ".xls")
             shutil.copyfile(result, destination)
     elif kind == ".csv":
@@ -189,12 +189,15 @@ def write_file(source, destination, actions):
         _write_package(source, destination, kind, actions)
 
 
-def _write_package(source, destination, kind, actions, limits=(_MAX_ROWS, _MAX_COLS)):
+def _write_package(source, destination, kind, actions, limits=(_MAX_ROWS, _MAX_COLS),
+                   *, clear_cached_results=False):
     with ZipFile(source) as package:
         if any("signature" in part.lower() for part in package.namelist()):
             raise ValueError("Подписанные таблицы нельзя редактировать.")
         grid = Grid(_package_grid(kind, package), limits)
         grid.apply(actions)
+        if clear_cached_results:
+            grid.backend.clear_cached_results()
         xmlfiles._copy_package(package, destination, grid.backend.changes())
 
 
@@ -335,6 +338,17 @@ class _XLSX:
         if self.workbook_changed:
             updated["xl/workbook.xml"] = self.workbook
         return updated
+
+    def clear_cached_results(self):
+        # LibreOffice imports cached values during headless XLS conversion even
+        # when XLSX requests full calculation on load.
+        for name, sheet in self.sheets.items():
+            for formula in sheet.iter(_X + "f"):
+                parent = formula.getparent()
+                cached = parent.find(_X + "v")
+                if cached is not None:
+                    parent.remove(cached)
+                    self.changed.add(name)
 
     def dimensions(self, name):
         rows, cells = self.index[name]

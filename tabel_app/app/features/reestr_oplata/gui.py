@@ -81,15 +81,15 @@ class ReestrOplataWindow(tk.Toplevel):
         ttk.Label(self, textvariable=self.info, foreground="#555", wraplength=940,
                   justify="left").pack(fill="x", padx=10, pady=(2, 0))
         bottom = ttk.Frame(self)
-        bottom.pack(side="bottom", fill="x", **pad)
+        bottom.pack(side="bottom", fill="x", before=mid, **pad)
         self.apply_btn = ttk.Button(bottom, text="Применить и сохранить",
                                     command=self._apply, state="disabled")
         self.apply_btn.pack(side="right")
-        ttk.Button(bottom, text="Подготовить для ГАУ…", command=self._prepare_payment).pack(side="left", padx=(0, 6))
         ttk.Button(bottom, text="Шапка…", command=self._edit_header).pack(side="left")
         ttk.Button(bottom, text="Пересмотр…", command=self._edit_marks).pack(side="left")
         selection = ttk.Frame(self)
-        selection.pack(side="bottom", fill="x", **pad)
+        selection.pack(side="bottom", fill="x", before=mid, **pad)
+        ttk.Button(selection, text="Подготовить для ГАУ…", command=self._prepare_payment).pack(side="left")
         ttk.Button(selection, text="Снять все", command=lambda: self._mark_all(False)).pack(
             side="right", padx=4)
         ttk.Button(selection, text="Отметить все", command=lambda: self._mark_all(True)).pack(

@@ -45,6 +45,35 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(rtf.parse(result)[0], expected)
         self.assertEqual(service.transform(result, 'additional', RULES)[2], '')
 
+    def test_paid_and_additional_payment_updates_both_numbered_copies(self):
+        expected = ('Заказчик осуществляет оплату услуг ежемесячно, не позднее 15-го числа месяца, '
+                    'следующего за месяцем оказания социальных услуг, путем внесения наличных денежных средств '
+                    'в кассу Исполнителя через уполномоченных работников Исполнителя. '
+                    'Оплата услуг за декабрь осуществляется в размере 100% предоплаты '
+                    'не позднее 15 декабря соответствующего года.')
+        for kind, number in (('paid', 11), ('additional', 12)):
+            payment, signature, authority = RULES[kind]
+            base = rtf.parse(document(kind))[0].split(payment['before'], 1)[0]
+            for first, second, signed in (
+                (payment['before'], payment['before'], False),
+                (payment['before_variants'][-1], payment['before_variants'][-1], True),
+                (expected, payment['before_variants'][-1], True),
+                (payment['before'], payment['before_variants'][0], True),
+            ):
+                with self.subTest(kind=kind, signed=signed, new_first=first == expected):
+                    fields = 'after' if signed else 'before'
+                    body = rtf.escape(base)
+                    for clause in (first, second):
+                        body += (f'{{\\listtext {number}.\\tab}}\\pard\\ls1\\ilvl0 '
+                                 + rtf.escape(clause) + '\\par '
+                                 + rtf.escape(signature[fields] + '\n' + authority[fields] + '\n'))
+                    result, _, diff = service.transform(
+                        ('{\\rtf1\\ansi\\uc1 ' + body + '}').encode('ascii'), kind, RULES)
+                    self.assertTrue(diff)
+                    self.assertEqual(rtf.parse(result)[0].count(expected), 2)
+                    self.assertEqual(result.count(f'{{\\listtext {number}.\\tab}}'.encode('ascii')), 2)
+                    self.assertEqual(service.transform(result, kind, RULES)[0], result)
+
     def test_additional_contract_completes_payment_and_both_signatures_independently(self):
         payment, signature, authority = RULES['additional']
         original_text = ('Договор о предоставлении дополнительных социальных услуг\n'
@@ -94,6 +123,27 @@ class CompletionTests(unittest.TestCase):
             storage.save_rules(loaded)
             self.assertEqual(storage.load_rules()['additional'],
                              [custom_payment, custom_signature, authority])
+
+    def test_previous_standard_payment_rules_are_upgraded_without_rewriting_settings(self):
+        from unittest.mock import patch
+        from app.features.file_completion import storage
+        with tempfile.TemporaryDirectory() as directory, patch(
+            'app.core.storage.app_base_dir', return_value=directory
+        ):
+            folder = Path(directory) / 'data/file_completion'
+            folder.mkdir(parents=True)
+            path = folder / 'rules.json'
+            additional, paid = RULES['additional'][0], RULES['paid'][0]
+            previous = {
+                'additional': [{'before': additional['before_variants'][-1],
+                                'after': additional['before'], 'count': 1}],
+                'paid': [{'before': paid['before'], 'after': additional['before'], 'count': 1}],
+            }
+            path.write_text(json.dumps(previous), encoding='utf-8')
+            loaded = storage.load_rules()
+            self.assertEqual(loaded['additional'][0], additional)
+            self.assertEqual(loaded['paid'][0], paid)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), previous)
 
     def test_additional_agreement_changes_only_signature_fields(self):
         kind = 'additional_agreement'

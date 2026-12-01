@@ -27,6 +27,10 @@ def validate_rules(rules):
                            not isinstance(r.get('after'), str) or not r['after'].strip() or
                            r['before'] == r['after'] or not isinstance(r.get('count'), int) or r['count']<1 for r in rows):
             raise ValueError('Укажите непустые разные before/after и положительное count для каждого типа.')
+        for rule in rows:
+            maximum = rule.get('max_count', rule['count'])
+            if not isinstance(maximum, int) or maximum < rule['count']:
+                raise ValueError('max_count должен быть целым числом не меньше count.')
 
 
 def locate(text, fragment):
@@ -35,10 +39,16 @@ def locate(text, fragment):
     return list(re.finditer(pattern, text))
 
 
-def locate_before(text, rule):
+def locate_before(text, rule, after):
     fragments = [rule['before']] + rule.get('before_variants', [])
     found = {(m.start(),m.end()):m for fragment in fragments for m in locate(text,fragment)}
-    return [found[key] for key in sorted(found)]
+    # Более короткий вариант может входить в старый или уже готовый пункт.
+    ready = {match.span() for match in after}
+    enclosing = found.keys() | ready
+    return [found[start, end] for start, end in sorted(found)
+            if (start, end) not in ready
+            and not any(left <= start and end <= right and (left, right) != (start, end)
+                        for left, right in enclosing)]
 
 
 def transform(raw, kind, rules):
@@ -68,31 +78,34 @@ def transform(raw, kind, rules):
         if zero != (kind == 'free'):
             raise ValueError('Сумма договора не соответствует выбранному типу.')
     draft_rules = []
+    expected_counts = []
     for rule in rules[kind]:
-        before, after = locate_before(text,rule), locate(text,rule['after'])
-        # after может содержать before (добавление предложения).
-        covered = [b for b in before if not any(a.start()<=b.start() and b.end()<=a.end() for a in after)]
-        if len(after)==rule['count'] and not covered:
-            continue
-        elif len(covered)==rule['count'] and not after:
-            draft_rules.append(rule)
-        else:
+        after = locate(text, rule['after'])
+        before = locate_before(text, rule, after)
+        count = len(before) + len(after)
+        if (not rule['count'] <= count <= rule.get('max_count', rule['count'])
+                or (before and after and rule.get('id') != 'contract_payment')):
             raise ValueError('Неоднозначный или частично дополненный файл: проверьте текст и правила.')
+        expected_counts.append(count)
+        if before:
+            draft_rules.append(rule)
     if not draft_rules:
         return raw, 'Уже готов — пропущен', ''
-    # Оплата и блоки подписи в договорах на допуслуги могли быть заполнены
-    # независимо. Для каждой строки по-прежнему требуется полное совпадение.
-    if kind != 'additional' and len(draft_rules) != len(rules[kind]):
+    # Условия оплаты могут обновляться в подписанных экземплярах.
+    payment_only = kind == 'paid' and all(
+        rule.get('id') == 'contract_payment' for rule in draft_rules)
+    if kind != 'additional' and not payment_only and len(draft_rules) != len(rules[kind]):
         raise ValueError('Часть дополнений уже внесена. Требуется ручная проверка.')
     result = raw
     for rule in draft_rules:
         # При замене справа налево смещения слева остаются действительными.
-        for m in reversed(locate_before(parsed[0], rule)):
+        after = locate(parsed[0], rule['after'])
+        for m in reversed(locate_before(parsed[0], rule, after)):
             result = rtf.replace(result, m.start(), m.end(), rule['after'], parsed)
         parsed = rtf.parse(result)
     final = parsed[0]
-    for rule in rules[kind]:
-        if len(locate(final, rule['after'])) != rule['count']:
+    for rule, count in zip(rules[kind], expected_counts):
+        if len(locate(final, rule['after'])) != count:
             raise ValueError('Не удалось проверить результат.')
     diff = '\n'.join(difflib.unified_diff(text.splitlines(),final.splitlines(),fromfile='Черновик',tofile='Результат',lineterm=''))
     return result, 'Готов к сохранению', diff

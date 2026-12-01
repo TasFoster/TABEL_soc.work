@@ -20,9 +20,9 @@ def _adapter(path):
     suffix = Path(path).suffix.lower()
     if suffix in {".docx", ".odt"}:
         return word
-    if suffix in {".csv", ".ods", ".xlsx"}:
+    if suffix in {".csv", ".ods", ".xls", ".xlsx"}:
         return sheets
-    raise ValueError("Поддерживаются DOCX, ODT, CSV, ODS и XLSX.")
+    raise ValueError("Поддерживаются DOCX, ODT, CSV, ODS, XLS и XLSX.")
 
 
 @contextmanager

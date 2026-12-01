@@ -148,7 +148,7 @@ class Editor(ttk.Frame):
                 min(max_cols, max(14, cols + 5, self.active[1] + 5, self.first[1] + 5)))
 
     def limits(self):
-        return 1048576, 16384
+        return self.model.limits
 
     def col_pixels(self, col):
         key = self.sheet, col

@@ -11,15 +11,17 @@ from app.core import checklist_gui, feedback
 from . import FEATURE_KEY, FEATURE_TITLE, service
 
 FILE_TYPES = (
-    ("Поддерживаемые файлы", "*.docx *.odt *.xlsx *.ods *.csv"),
+    ("Поддерживаемые файлы", "*.docx *.odt *.xls *.xlsx *.ods *.csv"),
     ("Текстовые документы", "*.docx *.odt"),
-    ("Электронные таблицы", "*.xlsx *.ods *.csv"),
+    ("Электронные таблицы", "*.xls *.xlsx *.ods *.csv"),
     ("Все файлы", "*"),
 )
-HELP = """1. Откройте документ DOCX или ODT либо таблицу XLSX, ODS или CSV.
+HELP = """1. Откройте документ DOCX или ODT либо таблицу XLS, XLSX, ODS или CSV.
 2. Внесите правки в документе или сетке таблицы. Результат виден в рабочей области.
 3. Нажмите «Сохранить копию…» и укажите имя отдельного файла.
 4. Откройте копию в Word, Excel или LibreOffice и проверьте результат.
+
+Для XLS нужен LibreOffice Calc или Microsoft Excel в Windows. Копия сохраняется в формате Excel 97–2003.
 
 Чтобы повторить правки на другом файле того же формата, сохраните их через «Сохранить шаблон…». Откройте другой файл, выберите шаблон и нажмите «Применить шаблон». При несовпадении исходных данных появится сообщение о конфликте.
 
@@ -74,7 +76,7 @@ class SmartEditWindow(tk.Toplevel):
 
         self.workspace = ttk.Frame(self, padding=(8, 0))
         self.workspace.pack(fill="both", expand=True)
-        self.empty = ttk.Label(self.workspace, text="DOCX, ODT, XLSX, ODS, CSV")
+        self.empty = ttk.Label(self.workspace, text="DOCX, ODT, XLS, XLSX, ODS, CSV")
         self.empty.place(relx=0.5, rely=0.5, anchor="center")
 
         self.template_name.trace_add("write", self.update_buttons)
@@ -171,8 +173,8 @@ class SmartEditWindow(tk.Toplevel):
             return
         path = Path(source)
         try:
-            if path.suffix.lower() not in {".docx", ".odt", ".xlsx", ".ods", ".csv"}:
-                raise ValueError("Поддерживаются DOCX, ODT, XLSX, ODS и CSV.")
+            if path.suffix.lower() not in {".docx", ".odt", ".xls", ".xlsx", ".ods", ".csv"}:
+                raise ValueError("Поддерживаются DOCX, ODT, XLS, XLSX, ODS и CSV.")
             self.replace_editor(path, [])
         except (OSError, ValueError) as error:
             self.show_error("Открытие файла", error)

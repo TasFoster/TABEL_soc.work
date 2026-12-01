@@ -480,6 +480,10 @@ def inspect_file(path):
     kind = path.suffix.lower()
     if kind == ".csv":
         return _inspect_csv(path)
+    if kind == ".xls":
+        from . import legacy_excel
+        with legacy_excel.open_as_xlsx(path) as converted:
+            return inspect_file(converted)
     if kind in {".xlsx", ".ods"}:
         with ZipFile(path) as package:
             if kind == ".xlsx":

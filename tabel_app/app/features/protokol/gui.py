@@ -56,7 +56,6 @@ class ProtokolWindow(tk.Toplevel):
             ttk.Entry(details, textvariable=variable, width=width).pack(side="left", padx=(0, 8))
 
         tabs = ttk.Notebook(self)
-        tabs.pack(fill="both", expand=True, padx=8)
         people = ttk.Frame(tabs, padding=8)
         tabs.add(people, text="Участники")
         actions = ttk.Frame(people)
@@ -100,11 +99,12 @@ class ProtokolWindow(tk.Toplevel):
         ttk.Label(other, text="Добавляйте, правьте и удаляйте строки. Кнопка «Сохранить черновик» запомнит текст.").pack(anchor="w")
         self._text_field(other, "other", 10)
 
-        ttk.Label(self, textvariable=self.status, wraplength=760).pack(fill="x", padx=8, pady=5)
         bottom = ttk.Frame(self, padding=8)
-        bottom.pack(fill="x")
+        bottom.pack(side="bottom", fill="x")
         more = ttk.Frame(self, padding=(8, 0))
-        more.pack(fill="x")
+        more.pack(side="bottom", fill="x")
+        ttk.Label(self, textvariable=self.status, wraplength=760).pack(side="bottom", fill="x", padx=8, pady=5)
+        tabs.pack(fill="both", expand=True, padx=8)
         ttk.Button(more, text="Предварительный просмотр", command=self._preview).pack(side="left")
         ttk.Button(more, text="Сохранить историю", command=self._save_history).pack(side="left", padx=6)
         ttk.Button(more, text="История", command=self._history).pack(side="left")

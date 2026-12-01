@@ -8,6 +8,8 @@
 
 import os
 import tkinter as tk
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from tkinter import filedialog, messagebox, ttk
 
 from ...core.desktop import open_path
@@ -83,6 +85,7 @@ class ReestrOplataWindow(tk.Toplevel):
         self.apply_btn = ttk.Button(bottom, text="Применить и сохранить",
                                     command=self._apply, state="disabled")
         self.apply_btn.pack(side="right")
+        ttk.Button(bottom, text="Подготовить для ГАУ…", command=self._prepare_payment).pack(side="left", padx=(0, 6))
         ttk.Button(bottom, text="Шапка…", command=self._edit_header).pack(side="left")
         ttk.Button(bottom, text="Пересмотр…", command=self._edit_marks).pack(side="left")
         selection = ttk.Frame(self)
@@ -217,6 +220,86 @@ class ReestrOplataWindow(tk.Toplevel):
             self._update_row(i)
 
     # ------------------------------------------------------------------ применение
+    def _prepare_payment(self):
+        from odf.opendocument import load
+        from .payment_export import export_payment, payment_sheets
+
+        source = self.ods_var.get().strip()
+        if not source:
+            self._pick_ods()
+            source = self.ods_var.get().strip()
+            if not source:
+                return
+        try:
+            sheets = {sheet.name: sheet for sheet in payment_sheets(load(source))}
+            if not sheets:
+                raise ValueError("В файле нет листа ГОС с шапкой и итогом к оплате.")
+        except Exception as exc:
+            messagebox.showerror("Подготовка для ГАУ", str(exc), parent=self)
+            return
+
+        dialog = tk.Toplevel(self)
+        dialog.title("Подготовка листа для ГАУ")
+        dialog.transient(self)
+        dialog.resizable(False, False)
+        fields = ttk.Frame(dialog, padding=12)
+        fields.pack(fill="both")
+        now = date.today()
+        sheet_name = tk.StringVar(value=next(iter(sheets)))
+        month = tk.StringVar(value=str(now.month))
+        year = tk.StringVar(value=str(now.year))
+        amount = tk.StringVar()
+        cleanup = tk.BooleanVar(value=True)
+        chooser = ttk.Combobox(fields, textvariable=sheet_name, values=list(sheets), state="readonly")
+        for index, (label, control) in enumerate((
+                ("Лист ГОС", chooser),
+                ("Месяц", ttk.Spinbox(fields, from_=1, to=12, textvariable=month)),
+                ("Год", ttk.Spinbox(fields, from_=1900, to=2200, textvariable=year)),
+                ("Сумма в шапке", ttk.Entry(fields, textvariable=amount)))):
+            ttk.Label(fields, text=label).grid(row=index, column=0, sticky="w", padx=(0, 12), pady=3)
+            control.grid(row=index, column=1, sticky="ew", pady=3)
+        ttk.Checkbutton(fields, text="Удалить два служебных столбца и зелёные строки «Д»",
+                        variable=cleanup).grid(row=4, columnspan=2, sticky="w", pady=6)
+
+        def show_total(_event=None):
+            amount.set(f"{sheets[sheet_name.get()].amount:.2f}".replace(".", ","))
+
+        def save_payment():
+            try:
+                mm, yy = int(month.get()), int(year.get())
+                total = Decimal(amount.get().replace(" ", "").replace("\xa0", "").replace(",", "."))
+                if not (1 <= mm <= 12 and 1900 <= yy <= 2200 and total.is_finite() and total >= 0):
+                    raise ValueError
+            except (InvalidOperation, ValueError):
+                messagebox.showwarning("Проверьте данные", "Укажите месяц, год и сумму к оплате.",
+                                       parent=dialog)
+                return
+            out = filedialog.asksaveasfilename(
+                parent=dialog, title="Сохранить копию для ГАУ", defaultextension=".ods",
+                initialfile=f"{sheet_name.get()}_{yy}-{mm:02d}_ГАУ.ods",
+                initialdir=ui_state.last_dir("save") or os.path.dirname(source) or None,
+                filetypes=[("OpenDocument Spreadsheet", "*.ods")])
+            if not out:
+                return
+            try:
+                export_payment(source, out, sheet_name.get(), mm, yy, total, cleanup.get())
+                ui_state.set_last_dir(out, "save")
+                documents.save_file(FEATURE_KEY, out, {"month": mm, "year": yy})
+            except Exception as exc:
+                messagebox.showerror("Ошибка сохранения", str(exc), parent=dialog)
+                return
+            dialog.destroy()
+            if messagebox.askyesno("Готово", f"Лист сохранён:\n{out}\n\nОткрыть?", parent=self):
+                open_path(out)
+
+        chooser.bind("<<ComboboxSelected>>", show_total)
+        show_total()
+        ttk.Button(fields, text="Сохранить копию…", command=save_payment).grid(
+            row=5, column=1, sticky="e", pady=(6, 0))
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        chooser.focus_set()
+
     def _edit_header(self):
         from tkinter import simpledialog
         if not self.model:

@@ -181,14 +181,14 @@ def parse_registry(path, kind):
     return reg
 
 
-def parse_ipsu(path):
+def parse_ipsu(path, *, require_headers=False):
     """Разобрать отчёт ИПСУ. Колонки определяются по заголовкам."""
     book = xlrd.open_workbook(path)
     sheet = book.sheet_by_index(0)
-    hr = 6
+    hr = min(6, sheet.nrows - 1)
     for r in range(min(sheet.nrows, 15)):
-        joined = " ".join(_s(sheet.cell(r, c).value) for c in range(sheet.ncols))
-        if "Срок предоставления" in joined or "ФИО" in joined:
+        joined = " ".join(_s(sheet.cell(r, c).value) for c in range(sheet.ncols)).casefold()
+        if "срок предоставления" in joined or "фио" in joined:
             hr = r
             break
 
@@ -204,12 +204,20 @@ def parse_ipsu(path):
             cmap["address"] = c
         elif "дата выдачи" in t:
             cmap["issue"] = c
-        elif "№ ипсу" in t or "номер ипсу" in t:
+        elif re.search(r"(?:№|номер)\s*ипп?су", t):
             cmap["num"] = c
         elif "срок" in t:
             cmap["srok"] = c
+    if require_headers and not {"fio", "birth", "address", "issue", "num", "srok"} <= cmap.keys():
+        raise ValueError("Не найдены заголовки отчёта по формированию реестра ИППСУ.")
     c_fio = cmap.get("fio", 2)
     c_id = c_fio - 1 if c_fio >= 1 else 1  # ID обычно в колонке слева от ФИО
+
+    def report_date(row, col):
+        value = _cell(sheet, row, col)
+        if col < sheet.ncols and sheet.cell_type(row, col) == xlrd.XL_CELL_DATE:
+            return xlrd.xldate_as_datetime(value, book.datemode).strftime("%d.%m.%Y")
+        return _s(value)
 
     out = []
     for r in range(hr + 1, sheet.nrows):
@@ -220,9 +228,9 @@ def parse_ipsu(path):
         out.append(IpsuRecord(
             client_id=cid,
             fio=fio,
-            birth=_s(_cell(sheet, r, cmap.get("birth", 3))),
+            birth=report_date(r, cmap.get("birth", 3)),
             address=_s(_cell(sheet, r, cmap.get("address", 4))),
-            issue_date=_s(_cell(sheet, r, cmap.get("issue", 5))),
+            issue_date=report_date(r, cmap.get("issue", 5)),
             ipsu_num=_s(_cell(sheet, r, cmap.get("num", 6))),
             srok=_s(_cell(sheet, r, cmap.get("srok", 7))),
         ))

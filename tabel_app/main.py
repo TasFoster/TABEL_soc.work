@@ -351,9 +351,9 @@ def _selftest_release():
         from app.features.registry import get_features
         variant, expected_version = sys.argv[-2:]
         features = get_features()
-        expected = 13 if variant == "full" else 12
+        expected = 14 if variant == "full" else 13
         keys = [feature.key for feature in features]
-        if (len(features) != expected or not {"protokol", "file_completion", "smart_edit"}.issubset(keys)
+        if (len(features) != expected or not {"protokol", "file_completion", "smart_edit", "explanatory_note"}.issubset(keys)
                 or (("proezd" in keys) != (variant == "full"))):
             raise RuntimeError(f"Unexpected features: {keys}")
         if version.APP_VERSION != expected_version or updater.variant_key() != variant:

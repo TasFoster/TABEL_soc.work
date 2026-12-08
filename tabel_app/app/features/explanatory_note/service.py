@@ -1,0 +1,110 @@
+"""Подстановка данных из отчёта ИППСУ и сохранение записки в ODT."""
+
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from odf.opendocument import OpenDocumentText
+from odf.style import (MasterPage, PageLayout, PageLayoutProperties, ParagraphProperties,
+                       Style, TabStop, TabStops, TextProperties)
+from odf.text import P, Tab
+
+from ..peresmotr.service import end_date
+from ..reestr.parser import parse_ipsu
+
+RECIPIENT = ("Заместителю директора ГКУ СО", "«КСПН г. Саратова»", "П. С. Диеву")
+ORGANIZATION = "Филиал ГАУ СО «КЦСОН г. Саратова» по Заводскому району"
+DIRECTOR = "Е. И. Колесниченко"
+TITLE = "Пояснительная записка"
+REASONS = {
+    "В связи с необходимостью пересмотра": (
+        ", в связи с необходимостью пересмотра ИППСУ, предусмотренного статьёй 16 "
+        "Федерального закона от 28 декабря 2013 г. № 442-ФЗ "
+        "«Об основах социального обслуживания граждан в Российской Федерации»"
+    ),
+    "В связи со смертью": ", в связи со смертью получателя социальных услуг",
+    "Выполнено полностью": "",
+    "В связи с изменением услуг": ", в связи с изменением услуг",
+    "По личной инициативе": ", по личной инициативе",
+}
+
+
+def load_report(path):
+    records = parse_ipsu(path, require_headers=True)
+    if not records:
+        raise ValueError("В отчёте ИППСУ нет строк с получателями.")
+    return records
+
+
+def _date(text, name):
+    for fmt in ("%d.%m.%Y", "%d.%m.%y"):
+        try:
+            return datetime.strptime(text.strip(), fmt).strftime("%d.%m.%Y")
+        except ValueError:
+            continue
+    raise ValueError(f"{name}. Укажите дату в формате ДД.ММ.ГГГГ.")
+
+
+def default_end(record):
+    date = end_date(record.srok)
+    return date.strftime("%d.%m.%Y") if date else ""
+
+
+def compose(record, reason, end):
+    if reason not in REASONS:
+        raise ValueError("Выберите причину окончания обслуживания.")
+    for value, title in ((record.fio, "ФИО"), (record.address, "адрес"), (record.ipsu_num, "номер ИППСУ")):
+        if not value.strip():
+            raise ValueError(f"В выбранной строке отчёта отсутствует {title}.")
+    born = _date(record.birth, "Проверьте дату рождения в отчёте")
+    issued = _date(record.issue_date, "Проверьте дату выдачи ИППСУ в отчёте")
+    end = _date(end, "Проверьте дату окончания обслуживания")
+    completion = "частично" if REASONS[reason] else "полностью"
+    return (
+        f"{ORGANIZATION} сообщает, что предоставление социальных услуг получателю "
+        f"({record.fio}, {born} г. р., адрес: {record.address}) выполнено {completion} "
+        f"по {end}{REASONS[reason]} (ИППСУ № {record.ipsu_num} от {issued})."
+    )
+
+
+def save_note(path, body):
+    path = Path(path)
+    if path.suffix.casefold() != ".odt":
+        raise ValueError("Укажите имя файла с расширением .odt.")
+    doc = OpenDocumentText()
+    layout = PageLayout(name="NoteA4")
+    layout.addElement(PageLayoutProperties(pagewidth="21cm", pageheight="29.7cm",
+                                           marginleft="2.5cm", marginright="2cm",
+                                           margintop="2cm", marginbottom="2cm"))
+    doc.automaticstyles.addElement(layout)
+    page = MasterPage(name="NotePage", pagelayoutname=layout)
+    doc.masterstyles.addElement(page)
+
+    def paragraph_style(name, *, bold=False, first=False, **properties):
+        style = Style(name=name, family="paragraph", masterpagename=page if first else None)
+        style.addElement(ParagraphProperties(**properties))
+        style.addElement(TextProperties(fontname="Times New Roman", fontsize="14pt",
+                                        fontweight="bold" if bold else "normal"))
+        doc.styles.addElement(style)
+        return style
+
+    to = paragraph_style("Recipient", first=True, marginleft="8.5cm")
+    title = paragraph_style("NoteTitle", bold=True, textalign="center", margintop="1cm", marginbottom="0.6cm")
+    content = paragraph_style("NoteBody", textalign="justify", textindent="1.25cm", lineheight="120%")
+    signature = paragraph_style("Signature", margintop="0.8cm")
+    stops = TabStops()
+    stops.addElement(TabStop(position="16.5cm", type="right"))
+    signature.getElementsByType(ParagraphProperties)[0].addElement(stops)
+
+    for line in RECIPIENT:
+        doc.text.addElement(P(stylename=to, text=line))
+    doc.text.addElement(P(stylename=title, text=TITLE))
+    doc.text.addElement(P(stylename=content, text=body))
+    sign = P(stylename=signature, text="Директор")
+    sign.addElement(Tab())
+    sign.addText(DIRECTOR)
+    doc.text.addElement(sign)
+    with TemporaryDirectory(dir=path.parent) as folder:
+        staged = Path(folder) / "note.odt"
+        doc.save(str(staged))
+        staged.replace(path)

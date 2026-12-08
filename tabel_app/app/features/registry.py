@@ -106,13 +106,19 @@ def _add_smart_edit(features):
     features.append(Feature(FEATURE_KEY, FEATURE_TITLE, FEATURE_DESCRIPTION, open_smart_edit))
 
 
+def _add_explanatory_note(features):
+    from .explanatory_note import FEATURE_KEY, FEATURE_TITLE, FEATURE_DESCRIPTION
+    from .explanatory_note.gui import open_explanatory_note
+    features.append(Feature(FEATURE_KEY, FEATURE_TITLE, FEATURE_DESCRIPTION, open_explanatory_note))
+
+
 # Порядок отображения в главном меню. Добавляйте сюда новые функции-регистраторы.
 # Старый «Реестр» убран из меню (общие модули пакета reestr
 # и редактор клиентов ClientsManager остаются) — его заменил «Реестр по оплате».
 _REGISTRARS = (_add_timesheet, _add_prilozhenie, _add_reestr_oplata, _add_proezd,
                _add_uslugi_dengi, _add_grafiki, _add_gos_zadanie,
                _add_proverka_kachestva, _add_peresmotr, _add_plany, _add_protokol,
-               _add_file_completion, _add_smart_edit)
+               _add_file_completion, _add_smart_edit, _add_explanatory_note)
 
 
 def get_features():

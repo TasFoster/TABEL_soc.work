@@ -29,11 +29,15 @@ def _key(value):
 
 def load_registry(path):
     clients = {}
-    for row in parse_registry(path, "gos").records:
+    try:
+        report = parse_registry(path, "gos")
+    except IndexError as exc:
+        raise ValueError("В XLS не найдена таблица реестра по оплате.") from exc
+    for row in report.records:
         key = tuple(_key(value) for value in (row.fio, row.birth, row.address))
         if not key[0]:
             continue
-        client, workers = clients.setdefault(key, (Client(row.fio, row.birth, row.address), set()))
+        _, workers = clients.setdefault(key, (Client(row.fio, row.birth, row.address), set()))
         if row.worker:
             workers.add(row.worker)
     if not clients:

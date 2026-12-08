@@ -1,11 +1,12 @@
 """Подстановка данных из отчёта ИППСУ и сохранение записки в ODT."""
 
+import re
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from odf.opendocument import OpenDocumentText
-from odf.style import (MasterPage, PageLayout, PageLayoutProperties, ParagraphProperties,
+from odf.style import (FontFace, MasterPage, PageLayout, PageLayoutProperties, ParagraphProperties,
                        Style, TabStop, TabStops, TextProperties)
 from odf.text import P, Tab
 
@@ -61,10 +62,16 @@ def compose(record, reason, end):
     end = _date(end, "Проверьте дату окончания обслуживания")
     completion = "частично" if REASONS[reason] else "полностью"
     return (
-        f"{ORGANIZATION} сообщает, что предоставление социальных услуг получателю "
-        f"({record.fio}, {born} г. р., адрес: {record.address}) выполнено {completion} "
-        f"по {end}{REASONS[reason]} (ИППСУ № {record.ipsu_num} от {issued})."
+        f"{ORGANIZATION} сообщает, что социальные услуги оказаны {completion} по {end}"
+        f"{REASONS[reason]}. Получатель — {record.fio}, {born} г. р., адрес: "
+        f"{record.address.rstrip(' .')} (ИППСУ № {record.ipsu_num} от {issued})."
     )
+
+
+def default_filename(record):
+    surname = record.fio.strip().split(maxsplit=1)[0] if record.fio.strip() else ""
+    surname = re.sub(r'[^\w-]', '', surname)[:80]
+    return f"{TITLE} — {surname}.odt" if surname else f"{TITLE}.odt"
 
 
 def save_note(path, body):
@@ -72,9 +79,11 @@ def save_note(path, body):
     if path.suffix.casefold() != ".odt":
         raise ValueError("Укажите имя файла с расширением .odt.")
     doc = OpenDocumentText()
+    doc.fontfacedecls.addElement(FontFace(name="PT Astra Serif", fontfamily="PT Astra Serif",
+                                         fontfamilygeneric="roman"))
     layout = PageLayout(name="NoteA4")
     layout.addElement(PageLayoutProperties(pagewidth="21cm", pageheight="29.7cm",
-                                           marginleft="2.5cm", marginright="2cm",
+                                           marginleft="2cm", marginright="2cm",
                                            margintop="2cm", marginbottom="2cm"))
     doc.automaticstyles.addElement(layout)
     page = MasterPage(name="NotePage", pagelayoutname=layout)
@@ -83,18 +92,18 @@ def save_note(path, body):
     def paragraph_style(name, *, bold=False, first=False, **properties):
         style = Style(name=name, family="paragraph", masterpagename=page if first else None)
         style.addElement(ParagraphProperties(**properties))
-        style.addElement(TextProperties(fontname="Times New Roman", fontsize="14pt",
+        style.addElement(TextProperties(fontname="PT Astra Serif", fontsize="14pt",
                                         fontweight="bold" if bold else "normal"))
         doc.styles.addElement(style)
         return style
 
-    to_first = paragraph_style("RecipientFirst", first=True, marginleft="8.5cm")
-    to = paragraph_style("Recipient", marginleft="8.5cm")
+    to_first = paragraph_style("RecipientFirst", first=True, bold=True, marginleft="8.5cm")
+    to = paragraph_style("Recipient", bold=True, marginleft="8.5cm")
     title = paragraph_style("NoteTitle", bold=True, textalign="center", margintop="1cm", marginbottom="0.6cm")
-    content = paragraph_style("NoteBody", textalign="justify", textindent="1.25cm", lineheight="120%")
-    signature = paragraph_style("Signature", margintop="0.8cm")
+    content = paragraph_style("NoteBody", textalign="center", lineheight="120%")
+    signature = paragraph_style("Signature", bold=True, margintop="0.8cm")
     stops = TabStops()
-    stops.addElement(TabStop(position="16.5cm", type="right"))
+    stops.addElement(TabStop(position="17cm", type="right"))
     signature.getElementsByType(ParagraphProperties)[0].addElement(stops)
 
     doc.text.addElement(P(stylename=to_first, text=RECIPIENT[0]))

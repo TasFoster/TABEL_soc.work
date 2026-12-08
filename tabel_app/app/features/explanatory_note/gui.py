@@ -132,7 +132,7 @@ class NoteWindow(tk.Toplevel):
             body = service.compose(self.record, self.reason.get(), self.end.get())
             target = filedialog.asksaveasfilename(
                 parent=self, initialdir=ui_state.last_dir("save") or None,
-                initialfile="Пояснительная записка.odt", defaultextension=".odt",
+                initialfile=service.default_filename(self.record), defaultextension=".odt",
                 filetypes=[("Документ OpenDocument", "*.odt")],
             )
             if target:

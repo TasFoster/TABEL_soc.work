@@ -6,6 +6,7 @@ from pathlib import Path
 import xlwt
 from odf.opendocument import load
 from odf.teletype import extractText
+from odf.style import ParagraphProperties, Style, TextProperties
 
 from app.features.explanatory_note import service
 from app.features.reestr.model import IpsuRecord
@@ -55,8 +56,18 @@ class NoteTest(unittest.TestCase):
                     self.assertIn(record.address, content)
                     self.assertIn("ИППСУ № 7 от 02.05.2024", content)
                     self.assertIn("21.03.2027", content)
-                    self.assertIn(f"выполнено {'частично' if explanation else 'полностью'}", content)
+                    self.assertIn(f"оказаны {'частично' if explanation else 'полностью'}", content)
                     if explanation:
                         self.assertIn(explanation, content)
+            self.assertEqual(service.default_filename(record), "Пояснительная записка — Тестов.odt")
+            self.assertNotIn(f"({record.fio}", content)
+            styles = {s.getAttribute("name"): s for s in load(str(path)).styles.getElementsByType(Style)}
+            for name in ("RecipientFirst", "Recipient", "NoteTitle", "NoteBody", "Signature"):
+                style = styles[name]
+                text = style.getElementsByType(TextProperties)[0]
+                self.assertEqual(text.getAttribute("fontname"), "PT Astra Serif")
+                self.assertEqual(text.getAttribute("fontweight"), "normal" if name == "NoteBody" else "bold")
+            self.assertEqual(styles["NoteBody"].getElementsByType(ParagraphProperties)[0].getAttribute("textalign"),
+                             "center")
             with self.assertRaises(ValueError):
                 service.compose(record, reason, "31.02.2027")

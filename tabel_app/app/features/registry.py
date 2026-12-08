@@ -112,13 +112,19 @@ def _add_explanatory_note(features):
     features.append(Feature(FEATURE_KEY, FEATURE_TITLE, FEATURE_DESCRIPTION, open_explanatory_note))
 
 
+def _add_leave_memo(features):
+    from .leave_memo import FEATURE_KEY, FEATURE_TITLE, FEATURE_DESCRIPTION
+    from .leave_memo.gui import open_leave_memo
+    features.append(Feature(FEATURE_KEY, FEATURE_TITLE, FEATURE_DESCRIPTION, open_leave_memo))
+
+
 # Порядок отображения в главном меню. Добавляйте сюда новые функции-регистраторы.
 # Старый «Реестр» убран из меню (общие модули пакета reestr
 # и редактор клиентов ClientsManager остаются) — его заменил «Реестр по оплате».
 _REGISTRARS = (_add_timesheet, _add_prilozhenie, _add_reestr_oplata, _add_proezd,
                _add_uslugi_dengi, _add_grafiki, _add_gos_zadanie,
                _add_proverka_kachestva, _add_peresmotr, _add_plany, _add_protokol,
-               _add_file_completion, _add_smart_edit, _add_explanatory_note)
+               _add_file_completion, _add_smart_edit, _add_explanatory_note, _add_leave_memo)
 
 
 def get_features():

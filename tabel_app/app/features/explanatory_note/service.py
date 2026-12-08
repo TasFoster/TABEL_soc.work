@@ -88,7 +88,8 @@ def save_note(path, body):
         doc.styles.addElement(style)
         return style
 
-    to = paragraph_style("Recipient", first=True, marginleft="8.5cm")
+    to_first = paragraph_style("RecipientFirst", first=True, marginleft="8.5cm")
+    to = paragraph_style("Recipient", marginleft="8.5cm")
     title = paragraph_style("NoteTitle", bold=True, textalign="center", margintop="1cm", marginbottom="0.6cm")
     content = paragraph_style("NoteBody", textalign="justify", textindent="1.25cm", lineheight="120%")
     signature = paragraph_style("Signature", margintop="0.8cm")
@@ -96,7 +97,8 @@ def save_note(path, body):
     stops.addElement(TabStop(position="16.5cm", type="right"))
     signature.getElementsByType(ParagraphProperties)[0].addElement(stops)
 
-    for line in RECIPIENT:
+    doc.text.addElement(P(stylename=to_first, text=RECIPIENT[0]))
+    for line in RECIPIENT[1:]:
         doc.text.addElement(P(stylename=to, text=line))
     doc.text.addElement(P(stylename=title, text=TITLE))
     doc.text.addElement(P(stylename=content, text=body))

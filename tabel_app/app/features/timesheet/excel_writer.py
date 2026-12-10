@@ -131,7 +131,15 @@ def generate(template_path, out_path, context, keep_open=False):
     for day in range(1, 32):
         c = day_column(day)
         write(12, c, str(day) if day <= context.get("ndays", 31) else "")
-        write(13, c, sheet.cell_value(13, c))
+    # Нумеруются логические колонки формы: у итогов номер стоит в
+    # левой ячейке объединённого диапазона.
+    numbered_columns = [0, 3, 4, 5]
+    numbered_columns.extend(day_column(day) for day in range(1, 16))
+    numbered_columns.append(C_HALF)
+    numbered_columns.extend(day_column(day) for day in range(16, 32))
+    numbered_columns.append(C_TOTAL)
+    for number, col in enumerate(numbered_columns, start=1):
+        write(T_HEADER_LAST, col, str(number))
     if context.get("day_from", 1) > 1 or context.get("day_to", 31) < context.get("ndays", 31):
         write(12, C_TOTAL, "Всего дней (часов) явок (неявок) за период")
 

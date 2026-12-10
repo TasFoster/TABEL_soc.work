@@ -36,6 +36,10 @@ class TimesheetFormTests(unittest.TestCase):
                                                 {'start': 25, 'end': 25, 'code': 'Б'}]})
         s = book.sheet_by_index(0)
         self.assertEqual(s.cell_value(4, 38), '0504421')
+        self.assertEqual([int(v) for v in s.row_values(13) if str(v).isdigit()], list(range(1, 38)))
+        for col, number in ((21, '20'), (24, '21'), (40, '37')):
+            self.assertEqual(s.cell_value(13, col), number)
+        self.assertEqual(s.row_values(13)[45:49], ['дн/ч'] * 4)
         self.assertEqual(s.cell_value(5, 13), 'за период с 1 по 30 ноября 2026 г.')
         self.assertEqual(s.cell_value(14, 3), '0000-001')
         self.assertEqual([s.cell_value(r, 21) for r in (14, 15)], [9, 71])

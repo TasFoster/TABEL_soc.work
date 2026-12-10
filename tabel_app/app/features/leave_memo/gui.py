@@ -21,6 +21,8 @@ class LeaveMemoWindow(tk.Toplevel):
         self.employees = []
         self.clients = []
         self.assigned = {}
+        self.replacement_forms = {}
+        self.replacement_form = tk.StringVar()
         self.active_unit = -1
         self.active_worker = -1
         today = date.today().strftime("%d.%m.%Y")
@@ -74,8 +76,13 @@ class LeaveMemoWindow(tk.Toplevel):
         self.replacement = ttk.Combobox(actions, state="readonly", width=27)
         ttk.Label(actions, text="Замещающий").pack(side="left")
         self.replacement.pack(side="left", padx=6)
+        self.replacement.bind("<<ComboboxSelected>>", self.show_replacement_form)
         ttk.Button(actions, text="Закрепить выделенных", command=self.assign).pack(side="left")
         ttk.Button(actions, text="Снять закрепление", command=self.unassign).pack(side="left", padx=6)
+        case = ttk.Frame(self, padding=(10, 4, 10, 0))
+        case.pack(side="bottom", fill="x")
+        ttk.Label(case, text="ФИО замещающего в творительном падеже").pack(side="left")
+        ttk.Entry(case, textvariable=self.replacement_form).pack(side="left", fill="x", expand=True, padx=6)
         ttk.Label(self, textvariable=self.status, padding=(10, 4)).pack(side="bottom", fill="x")
 
         table = ttk.Frame(self, padding=(10, 0))
@@ -119,9 +126,11 @@ class LeaveMemoWindow(tk.Toplevel):
             self.vacationer.current(self.active_worker)
             return
         self.assigned.clear()
+        self.replacement_forms.clear()
         self.active_worker = self.vacationer.current()
         self.replacement.configure(values=[name for name in self.employees if name != self.vacationer.get()])
         self.replacement.set("")
+        self.show_replacement_form()
         self.refresh()
 
     def open_report(self):
@@ -164,11 +173,16 @@ class LeaveMemoWindow(tk.Toplevel):
         else:
             self.status.set(f"Получателей по отпускнику: {len(scope)}. Закреплено: {len(self.assigned)}.")
 
+    def show_replacement_form(self, _event=None):
+        worker = self.replacement.get()
+        self.replacement_form.set(self.replacement_forms.get(worker) or service.inflect_name(worker))
+
     def assign(self):
         replacement = self.replacement.get()
         if not self.vacationer.get() or not replacement or not self.tree.selection():
             messagebox.showinfo(FEATURE_TITLE, "Выберите отпускника, замещающего и строки получателей.", parent=self)
             return
+        self.replacement_forms[replacement] = self.replacement_form.get().strip()
         for item in self.tree.selection():
             self.assigned[int(item)] = replacement
         self.refresh()
@@ -183,8 +197,12 @@ class LeaveMemoWindow(tk.Toplevel):
             if self.active_unit < 0:
                 raise ValueError("Выберите отделение.")
             assignments = [(self.clients[i][0], self.assigned[i]) for i in sorted(self.assigned)]
+            forms = self.replacement_forms.copy()
+            if self.replacement.get() and self.replacement_form.get().strip():
+                forms[self.replacement.get()] = self.replacement_form.get().strip()
             paragraphs = service.compose(self.departments[self.active_unit], self.vacationer.get(), assignments,
-                                         self.start.get(), self.days.get(), self.issued.get(), self.number.get())
+                                         self.start.get(), self.days.get(), self.issued.get(), self.number.get(),
+                                         instrumental=forms)
             remaining = len(self.relevant() - self.assigned.keys())
             if remaining and not messagebox.askyesno(
                 FEATURE_TITLE, f"У отпускника осталось получателей без замещения: {remaining}. Сохранить записку?",
@@ -193,7 +211,7 @@ class LeaveMemoWindow(tk.Toplevel):
                 return
             target = filedialog.asksaveasfilename(
                 parent=self, initialdir=ui_state.last_dir("save") or None, defaultextension=".odt",
-                initialfile="Служебная записка на отпуск.odt", filetypes=[("Документ OpenDocument", "*.odt")],
+                initialfile=service.default_filename(self.vacationer.get()), filetypes=[("Документ OpenDocument", "*.odt")],
             )
             if target:
                 service.save(target, paragraphs)

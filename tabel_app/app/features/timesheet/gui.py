@@ -56,14 +56,15 @@ class TimesheetWindow(tk.Toplevel):
 
         top = ttk.Frame(self)
         top.pack(fill="x", **pad)
+        top.columnconfigure(1, weight=1)
 
         ttk.Label(top, text="Отделение:").grid(row=0, column=0, sticky="w")
         self.dept_var = tk.StringVar()
-        self.dept_combo = ttk.Combobox(top, textvariable=self.dept_var, state="readonly", width=48)
-        self.dept_combo.grid(row=0, column=1, sticky="w", padx=6)
+        self.dept_combo = ttk.Combobox(top, textvariable=self.dept_var, state="readonly", width=30)
+        self.dept_combo.grid(row=0, column=1, sticky="ew", padx=6)
         self.dept_combo.bind("<<ComboboxSelected>>", lambda e: self._on_context_change())
         ttk.Button(top, text="Отделения и сотрудники…", command=self._open_departments).grid(
-            row=0, column=2, padx=6
+            row=0, column=2, sticky="e", padx=6
         )
 
         today = datetime.date.today()

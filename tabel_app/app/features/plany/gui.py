@@ -116,51 +116,9 @@ class PlanyWindow(tk.Toplevel):
             return
         rowid = self.tree.identify_row(event.y)
         colid = self.tree.identify_column(event.x)
-        if rowid and colid == "#3":
+        if rowid and colid in {"#2", "#3"}:
+            self.tree.selection_set(rowid)
             self._edit_plan()
-            return
-        if not rowid or colid != "#2":            # править можно только «Соцработник»
-            return
-        month = int(rowid)
-        if not service.has_sign(self._dept(), month):
-            messagebox.showinfo("Нет заслушивания",
-                                "В этом месяце нет пункта «Заслушивание» — соцработник не нужен.")
-            return
-        bbox = self.tree.bbox(rowid, colid)
-        if not bbox:
-            return
-        x, y, w, h = bbox
-        ed = ttk.Entry(self.tree)
-        ed.place(x=x, y=y, width=w, height=h)
-        ed.insert(0, self.tree.set(rowid, "worker"))
-        ed.focus_set()
-        ed._done = False
-
-        def commit(_=None):
-            if ed._done:
-                return
-            ed._done = True
-            val = ed.get().strip()
-            ed.destroy()
-            storage.worker_save(self._dept(), self._year(), month, val)
-            saved = storage.plan_load(self._dept(), self._year(), month)
-            if saved and saved.get("sign_pos"):
-                si, ri = saved["sign_pos"]
-                saved["sections"][si]["rows"][ri][1] = saved.get("sign_prefix", "") + val + " " + saved.get("sign_suffix", "")
-                storage.plan_save(self._dept(), self._year(), month, saved)
-            self.tree.set(rowid, "worker",
-                          val or storage.default_worker(self._dept(), month))
-            # если очистили — вернётся значение из шаблона
-            if not val:
-                self._reload()
-
-        def cancel(_=None):
-            ed._done = True
-            ed.destroy()
-
-        ed.bind("<Return>", commit)
-        ed.bind("<FocusOut>", commit)
-        ed.bind("<Escape>", cancel)
 
     # ---------------------------------------------------------------- генерация
     def _edit_plan(self):
@@ -196,7 +154,7 @@ class PlanyWindow(tk.Toplevel):
               lambda v: plan.__setitem__("header", v.splitlines()))
         field("Подпись заведующей", "\n".join(plan.get("footer", [])),
               lambda v: plan.__setitem__("footer", v.splitlines()))
-        sign = tk.BooleanVar(value=service.has_sign(dept, month))
+        sign = tk.BooleanVar(value=plan.get("has_sign_override", service.has_sign(dept, month)))
         ttk.Checkbutton(frame, text="Есть заслушивание", variable=sign).pack(anchor="w")
         people = storage.department_records().get(dept, {}).get("employees", [])
         worker = tk.StringVar(value=service.effective_worker(dept, year, month))
@@ -213,12 +171,25 @@ class PlanyWindow(tk.Toplevel):
             pos = plan.get("sign_pos")
             if pos:
                 si, ri = pos
-                plan["sections"][si]["rows"][ri][1] = (
-                    plan.get("sign_prefix", "") + worker.get() + " " + plan.get("sign_suffix", "")) if sign.get() else ""
-            else:
-                plan["sections"] = [section for section in plan.get("sections", []) if not section.get("manual_sign")]
                 if sign.get():
-                    plan["sections"].append({"title":"Заслушивание", "manual_sign": True, "rows":[["", "Заслушивание " + worker.get(), "", "", ""]]})
+                    previous_worker = service.effective_worker(dept, year, month)
+                    if worker.get() != previous_worker or not plan["sections"][si]["rows"][ri][1].strip():
+                        plan["sections"][si]["rows"][ri][1] = service.report_row_text(plan, worker.get())
+                else:
+                    plan["sections"][si]["rows"][ri][1] = ""
+            else:
+                sections = plan["sections"]
+                manual = next((section for section in sections if section.get("manual_sign")), None)
+                if not sign.get() and manual is not None:
+                    sections.remove(manual)
+                elif sign.get():
+                    if manual is None:
+                        sections.append({
+                            "title": "Заслушивание", "manual_sign": True,
+                            "rows": [["", service.report_row_text({}, worker.get()), "", "", ""]],
+                        })
+                    elif worker.get() != service.effective_worker(dept, year, month):
+                        manual["rows"][0][1] = service.report_row_text({}, worker.get())
             plan["has_sign_override"] = sign.get()
             storage.worker_save(dept, year, month, worker.get())
             storage.plan_save(dept, year, month, plan)

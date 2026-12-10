@@ -3,7 +3,7 @@ import json
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from tkinter.scrolledtext import ScrolledText
-from ...core import checklist_gui, feedback
+from ...core import checklist_gui, documents, feedback
 from . import FEATURE_KEY, FEATURE_TITLE, service, storage
 
 HELP = '''1. Выберите вид документа в списке сверху. Для допсоглашений используйте «Допсоглашения на дополнительные услуги».
@@ -121,9 +121,17 @@ class CompletionWindow(tk.Toplevel):
     def save(self,zipped):
         target=filedialog.asksaveasfilename(parent=self,defaultextension='.zip',filetypes=[('ZIP','*.zip')]) if zipped else filedialog.askdirectory(parent=self)
         if not target:return
-        try:count=service.save_results(self.rows,target,zipped)
-        except Exception as exc:messagebox.showerror('Сохранение',str(exc),parent=self);return
-        self.status.set(f'Сохранено файлов: {count}.')
+        archived = True
+        def keep_in_archive(outputs):
+            nonlocal archived
+            archived = documents.save_batch(FEATURE_KEY, outputs, {"kind": self.kind.get()})
+        try:
+            count = service.save_results(self.rows, target, zipped, on_saved=keep_in_archive)
+        except Exception as exc:
+            messagebox.showerror("Сохранение", str(exc), parent=self)
+            return
+        note = "" if archived else " Копии в архив добавить не удалось."
+        self.status.set(f"Сохранено файлов: {count}.{note}")
         for row in self.rows:row['changed']=False
 
 

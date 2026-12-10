@@ -138,7 +138,7 @@ def read_inputs(paths):
     return rows
 
 
-def save_results(rows, destination, zipped=False):
+def save_results(rows, destination, zipped=False, *, on_saved=None):
     folder = Path(destination).parent if zipped else Path(destination)
     folder.mkdir(parents=True,exist_ok=True)
     outputs = {}
@@ -172,4 +172,6 @@ def save_results(rows, destination, zipped=False):
             raise ValueError('В папке уже есть результаты с такими именами. Выберите пустую папку.')
         for name,content in outputs.items():
             with (folder/name).open('xb') as stream: stream.write(content)
+    if on_saved:
+        on_saved(outputs)
     return len(outputs)

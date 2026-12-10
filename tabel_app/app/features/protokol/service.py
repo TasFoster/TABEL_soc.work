@@ -32,7 +32,7 @@ def _plan_for(department, year, month):
     # сохраняя переход на следующий год в декабрьском плане.
     def shift_year(text):
         return re.sub(r"\b20\d{2}\b", lambda match: str(int(match[0]) + year - 2025), text)
-    return [shift_year(item) for item in plan["agenda"]], plan["report"]
+    return [shift_year(item) for item in plan["agenda"]], shift_year(plan["report"])
 
 
 def new_draft(department, year, month, production_calendar):
@@ -94,9 +94,12 @@ def document_data(department, year, month, draft):
 def reports_from_plan(department, year, month):
     """Берём фактические строки заслушивания, включая правки в «Планах»."""
     plan = plans.build_plan(storage.department_number(department), month, year)
-    return "\n".join(row[1].strip() for section in plan.get("sections", [])
-                     for row in section.get("rows", [])
-                     if len(row) > 1 and "заслуш" in row[1].lower())
+    if plan.get("has_sign_override") is False:
+        return ""
+    reports = "\n".join(row[1].strip() for section in plan.get("sections", [])
+                        for row in section.get("rows", [])
+                        if len(row) > 1 and "заслуш" in row[1].lower())
+    return reports or _plan_for(department, year, month)[1]
 
 
 def generate(path, department, year, month, draft):

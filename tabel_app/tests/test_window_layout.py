@@ -14,9 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core import db, feedback, storage
 from app.features.file_completion import act_gui
 from app.features.file_completion.gui import open_file_completion
-from app.features.plany.gui import open_plany
-from app.features.protokol.gui import open_protokol
-from app.features.proverka_kachestva.gui import open_proverka_kachestva
+from app.features.registry import get_features
 from app.features.smart_edit import gui as smart_gui
 from app.reference_gui import open_reference
 
@@ -73,13 +71,13 @@ class WindowLayoutTest(unittest.TestCase):
                     parent = parent.master
 
     def test_main_windows(self):
-        for open_window in (open_plany, open_protokol, open_proverka_kachestva,
-                            open_file_completion, smart_gui.open_smart_edit, open_reference):
-            with self.subTest(open_window=open_window.__name__):
+        for key, open_window in [*((feature.key, feature.open) for feature in get_features()),
+                                 ("reference", open_reference)]:
+            with self.subTest(section=key):
                 window = open_window(self.root)
                 try:
                     self.assert_buttons_fit(window)
-                    if open_window is open_protokol:
+                    if key == "protokol":
                         notebook = next(child for child in window.winfo_children()
                                         if isinstance(child, ttk.Notebook))
                         for tab in notebook.tabs()[1:]:
@@ -87,6 +85,21 @@ class WindowLayoutTest(unittest.TestCase):
                             self.assert_buttons_fit(window)
                 finally:
                     window.destroy()
+
+    def test_restored_department_is_visible_and_can_activate_workers(self):
+        open_window = next(feature.open for feature in get_features() if feature.key == "prilozhenie")
+        window = open_window(self.root)
+        try:
+            captions = list(window.dept_combo["values"])
+            self.assertIn("ОСОД № 2", captions)
+            window.dept_combo.current(captions.index("ОСОД № 2"))
+            window._recompute()
+            self.assertTrue(window.tree.get_children())
+            worker = window.visible_workers[0]
+            window.tree.selection_set(str(worker.employee_id))
+            self.assertEqual(window._selected_worker(), worker)
+        finally:
+            window.destroy()
 
     def test_subdialogs(self):
         for open_window, action in ((open_file_completion, "Правила"),

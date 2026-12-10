@@ -42,7 +42,7 @@ def get_workers(dept_id, only_active=True):
     """Список model.Worker отделения с постоянной нагрузкой и нормой."""
     with closing(_db.get_conn()) as conn, conn:
         rows = conn.execute(
-            "SELECT e.id, e.n, e.fio, e.oklad, "
+            "SELECT e.id, e.n, e.fio, e.oklad, e.position, "
             "       COALESCE(l.load_gor,0)   AS load_gor, "
             "       COALESCE(l.load_chast,0) AS load_chast, "
             "       COALESCE(l.norma_gor,10) AS norma_gor, "
@@ -55,7 +55,7 @@ def get_workers(dept_id, only_active=True):
         ).fetchall()
     workers = []
     for r in rows:
-        if only_active and not r["active"]:
+        if not r["active"] and (only_active or "работник" not in (r["position"] or "").casefold()):
             continue
         workers.append(Worker(
             employee_id=r["id"], n=r["n"], fio=r["fio"], oklad=r["oklad"] or 0,

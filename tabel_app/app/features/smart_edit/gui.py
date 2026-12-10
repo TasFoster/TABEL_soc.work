@@ -6,7 +6,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from app.core import checklist_gui, feedback
+from app.core import checklist_gui, documents, feedback
 
 from . import FEATURE_KEY, FEATURE_TITLE, service
 
@@ -247,7 +247,9 @@ class SmartEditWindow(tk.Toplevel):
             self.show_error("Сохранение копии", error)
             return
         self.saved_actions = deepcopy(self.actions)
-        self.status.set(f"Сохранён файл «{Path(target).name}».")
+        archived = documents.save_file(FEATURE_KEY, target, {"template": self.template_name.get()})
+        suffix = "" if archived else " Копию в архив добавить не удалось."
+        self.status.set(f"Сохранён файл «{Path(target).name}».{suffix}")
 
 
 def open_smart_edit(master):

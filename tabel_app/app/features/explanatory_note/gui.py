@@ -7,7 +7,7 @@ from tkinter.scrolledtext import ScrolledText
 
 from xlrd import XLRDError
 
-from ...core import checklist_gui, feedback, ui_state
+from ...core import checklist_gui, documents, feedback, ui_state
 from . import FEATURE_KEY, FEATURE_TITLE, service
 
 
@@ -23,6 +23,7 @@ class NoteWindow(tk.Toplevel):
         self.query = tk.StringVar()
         self.reason = tk.StringVar()
         self.end = tk.StringVar()
+        self.dative = tk.StringVar()
 
         source_bar = ttk.Frame(self, padding=(10, 8))
         source_bar.pack(fill="x")
@@ -54,6 +55,8 @@ class NoteWindow(tk.Toplevel):
             row=0, column=1, sticky="ew", padx=(8, 0))
         ttk.Label(form, text="Дата окончания (ДД.ММ.ГГГГ)").grid(row=1, column=0, sticky="w", pady=3)
         ttk.Entry(form, textvariable=self.end).grid(row=1, column=1, sticky="ew", padx=(8, 0))
+        ttk.Label(form, text="ФИО в дательном падеже").grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Entry(form, textvariable=self.dative).grid(row=2, column=1, sticky="ew", padx=(8, 0))
         form.columnconfigure(1, weight=1)
 
         footer = ttk.Frame(self, padding=(10, 8))
@@ -70,6 +73,7 @@ class NoteWindow(tk.Toplevel):
         self.query.trace_add("write", self.refresh_rows)
         self.reason.trace_add("write", self.refresh_preview)
         self.end.trace_add("write", self.refresh_preview)
+        self.dative.trace_add("write", self.refresh_preview)
         self.refresh_preview()
 
     def open_report(self):
@@ -104,6 +108,7 @@ class NoteWindow(tk.Toplevel):
     def select_record(self, _event):
         selected = self.tree.selection()
         self.record = self.records[int(selected[0])] if selected else None
+        self.dative.set(service.inflect_name(self.record.fio, case="dative") if self.record else "")
         self.end.set(service.default_end(self.record) if self.record else "")
 
     def refresh_preview(self, *_):
@@ -112,7 +117,7 @@ class NoteWindow(tk.Toplevel):
             preview = "Откройте отчёт и выберите получателя."
         else:
             try:
-                body = service.compose(self.record, self.reason.get(), self.end.get())
+                body = service.compose(self.record, self.reason.get(), self.end.get(), dative_name=self.dative.get())
             except ValueError as exc:
                 preview = str(exc)
             else:
@@ -129,7 +134,7 @@ class NoteWindow(tk.Toplevel):
         if self.record is None:
             return
         try:
-            body = service.compose(self.record, self.reason.get(), self.end.get())
+            body = service.compose(self.record, self.reason.get(), self.end.get(), dative_name=self.dative.get())
             target = filedialog.asksaveasfilename(
                 parent=self, initialdir=ui_state.last_dir("save") or None,
                 initialfile=service.default_filename(self.record), defaultextension=".odt",
@@ -137,6 +142,7 @@ class NoteWindow(tk.Toplevel):
             )
             if target:
                 service.save_note(target, body)
+                documents.save_file(FEATURE_KEY, target, {"date": self.end.get(), "reason": self.reason.get()})
                 ui_state.set_last_dir(target, "save")
                 messagebox.showinfo(FEATURE_TITLE, f"Записка сохранена.\n{target}", parent=self)
         except (ValueError, OSError) as exc:

@@ -7,7 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from xlrd import XLRDError
 
-from ...core import checklist_gui, db, feedback, ui_state
+from ...core import checklist_gui, db, documents, feedback, ui_state
 from . import FEATURE_KEY, FEATURE_TITLE, service
 
 
@@ -215,6 +215,7 @@ class LeaveMemoWindow(tk.Toplevel):
             )
             if target:
                 service.save(target, paragraphs)
+                documents.save_file(FEATURE_KEY, target, {"date": self.issued.get(), "number": self.number.get()})
                 ui_state.set_last_dir(target, "save")
                 messagebox.showinfo(FEATURE_TITLE, f"Записка сохранена.\n{target}", parent=self)
         except (ValueError, OSError) as exc:

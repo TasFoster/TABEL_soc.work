@@ -51,12 +51,13 @@ class NoteTest(unittest.TestCase):
                     body = service.compose(record, reason, "21.03.2027")
                     service.save_note(path, body)
                     content = extractText(load(str(path)).text)
-                    self.assertIn(record.fio, content)
+                    self.assertIn("Тестову Ивану Ильичу", content)
+                    self.assertIn("проживающему", content)
                     self.assertIn(record.birth, content)
                     self.assertIn(record.address, content)
                     self.assertIn("ИППСУ № 7 от 02.05.2024", content)
                     self.assertIn("21.03.2027", content)
-                    self.assertIn(f"оказаны {'частично' if explanation else 'полностью'}", content)
+                    self.assertIn(f"выполнено {'частично' if explanation else 'полностью'}", content)
                     if explanation:
                         self.assertIn(explanation, content)
             self.assertEqual(service.default_filename(record), "Пояснительная записка — Тестов.odt")
@@ -68,6 +69,18 @@ class NoteTest(unittest.TestCase):
                 self.assertEqual(text.getAttribute("fontname"), "PT Astra Serif")
                 self.assertEqual(text.getAttribute("fontweight"), "normal" if name == "NoteBody" else "bold")
             self.assertEqual(styles["NoteBody"].getElementsByType(ParagraphProperties)[0].getAttribute("textalign"),
-                             "center")
+                             "justify")
+            self.assertEqual(styles["NoteBody"].getElementsByType(ParagraphProperties)[0].getAttribute("textindent"),
+                             "1.25cm")
             with self.assertRaises(ValueError):
                 service.compose(record, reason, "31.02.2027")
+
+    def test_personal_initiative_and_manual_dative(self):
+        record = IpsuRecord("1", "Тестова Мария Петровна", "03.02.1960", "ул. Тестовая, 1",
+                            "02.05.2024", "7", "02.05.2024 - 01.05.2027")
+        reason = "По личной инициативе"
+        draft = service.compose(record, reason, "21.03.2027")
+        self.assertIn("предоставление социальных услуг Тестовой Марии Петровне", draft)
+        self.assertIn("проживающей по адресу: ул. Тестовая, 1 выполнено частично по 21.03.2027, "
+                      "по личной инициативе (ИППСУ № 7 от 02.05.2024).", draft)
+        self.assertIn("Ручная форма", service.compose(record, reason, "21.03.2027", dative_name="Ручная форма"))

@@ -8,11 +8,17 @@ offset от базового года шаблонов) и подставляе�
 import copy
 import re
 
+from ...core.names import inflect_name
 from . import storage
 from .writer import generate as _write
 
 MONTHS_NOM = ["", "январь", "февраль", "март", "апрель", "май", "июнь",
               "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"]
+
+
+# Фамилии с инициалами из должностных и кадровых строк исходного отделения.
+_SHORT_NAME = re.compile(r"(?:[А-ЯЁ][а-яё-]+\s+[А-ЯЁ]\.\s*[А-ЯЁ]\."
+                         r"|[А-ЯЁ]\.\s*[А-ЯЁ]\.\s*[А-ЯЁ][а-яё-]+)")
 
 
 def month_num(name):
@@ -51,6 +57,14 @@ def effective_worker(dept, year, month):
     return storage.default_worker(dept, month)
 
 
+def report_row_text(plan, worker):
+    prefix = plan.get("sign_prefix") or "Заслушивание отчёта социального работника "
+    suffix = plan.get("sign_suffix", "")
+    fio = inflect_name(worker, case="genitive")
+    sep = " " if fio and suffix[:1] not in (" ", "") else ""
+    return f"{prefix}{fio}{sep}{suffix}".rstrip()
+
+
 def build_plan(dept, month, year):
     """Собрать данные плана: копия шаблона со сдвинутым годом и подставленным соцработником."""
     saved = storage.plan_load(dept, year, month)
@@ -60,25 +74,30 @@ def build_plan(dept, month, year):
     offset = int(year) - storage.baseline_year()
     plan = copy.deepcopy(tpl)
 
+    records = storage.department_records()
+    record = records.get(str(dept), {})
+    own_template = str(dept) in storage.load_templates()["departments"]
+    if not own_template:
+        placeholder = f"[сотрудник ОСОД № {dept}]"
+        for section in plan["sections"]:
+            for row in section["rows"]:
+                row[:] = [_SHORT_NAME.sub(placeholder, cell) for cell in row]
+        plan["footer"] = [f"Заведующая ОСОД № {dept} _________________"]
     # подстановка соцработника «Заслушивания» (prefix + ФИО + suffix)
     pos = tpl.get("sign_pos")
     if pos:
         worker = effective_worker(dept, year, month)
         si, ri = pos
-        prefix, suffix = tpl.get("sign_prefix", ""), tpl.get("sign_suffix", "")
-        # в источнике между ФИО и «о проделанной…» часто нет пробела — добавим
-        sep = " " if worker and suffix[:1] not in (" ", "") else ""
-        plan["sections"][si]["rows"][ri][1] = "%s%s%s%s" % (prefix, worker, sep, suffix)
+        plan["sections"][si]["rows"][ri][1] = report_row_text(tpl, worker)
 
     # сдвиг года по всему документу
     plan["header"] = [shift_years(x, offset) for x in plan.get("header", [])]
     plan["footer"] = [shift_years(x, offset) for x in plan.get("footer", [])]
     for sec in plan.get("sections", []):
         sec["rows"] = [[shift_years(c, offset) for c in row] for row in sec["rows"]]
-    record = storage.department_records().get(str(dept), {})
-    source_dept = str(dept) if str(dept) in storage.load_templates()["departments"] else "9"
+    source_dept = str(dept) if own_template else "9"
     for key in ("header", "footer"):
-        plan[key] = [re.sub(r"№\s*" + source_dept + r"(?!\d)", "№ " + str(dept), line)
+        plan[key] = [re.sub(r"№\s*0*" + source_dept + r"(?!\d)", "№ " + str(dept), line)
                      for line in plan.get(key, [])]
     if record.get("responsible_fio"):
         plan["footer"] = [f"Заведующая ОСОД № {dept} _________________ {record['responsible_fio']}"]

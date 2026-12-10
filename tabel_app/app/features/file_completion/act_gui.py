@@ -4,6 +4,8 @@ import threading
 from queue import SimpleQueue
 from tkinter import Toplevel, StringVar, filedialog, messagebox, ttk
 
+from ...core import documents
+from . import FEATURE_KEY
 from ..timesheet.calendar_ru import ProductionCalendar
 from ..timesheet.storage import load_calendar
 from .act_editor import prepare
@@ -57,6 +59,9 @@ def open_editor(parent):
                     target = prepare(source, Path(folder), month, signed, worker, director,
                                      production=production)
                     result = f"{source.name} → {target.name}"
+                    if not documents.save_file(FEATURE_KEY, target, {"kind": "Акт", "month": month.month if month else None,
+                                                                     "year": month.year if month else None}):
+                        result += " — копию в архив добавить не удалось."
                     if target.suffix == ".rtf":
                         result += " — проверьте разбивку на страницы перед печатью."
                     report.append(result)

@@ -85,6 +85,13 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual(sum(e["draft"]["agenda"] == "Изменение" for e in entries), 1)
             self.assertEqual(storage.load_history({"number": "9"}), [])
 
+    def test_methodical_report_is_fallback_unless_plan_explicitly_disables_it(self):
+        dept = {"number": "5", "employees": []}
+        with patch.object(service.plans, "build_plan", return_value={"sections": []}):
+            self.assertTrue(service.new_draft(dept, 2026, 11, ProductionCalendar({}))["planned_report"])
+        with patch.object(service.plans, "build_plan", return_value={"sections": [], "has_sign_override": False}):
+            self.assertEqual(service.reports_from_plan(dept, 2026, 11), "")
+
     def test_preview_matches_export_and_comparison(self):
         draft = {"number": "1", "date": "25.11.2026", "head": "Тестовая А. Б.",
                  "speaker": "", "agenda": "Пункт", "planned_report": "Отчёт",

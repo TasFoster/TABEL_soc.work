@@ -7,6 +7,7 @@
 
 import json
 import os
+import sqlite3
 import tempfile
 
 from . import db
@@ -24,6 +25,10 @@ FEATURE_TITLES = {
     "proverka_kachestva": "Проверка качества",
     "peresmotr": "Пересмотр",
     "protokol": "Протоколы",
+    "file_completion": "Дополнение файлов",
+    "smart_edit": "Умное редактирование",
+    "explanatory_note": "Пояснительная записка",
+    "leave_memo": "Служебная записка на отпуск",
 }
 
 
@@ -36,6 +41,15 @@ def save_file(feature, file_path, params=None, title=None):
         db.documents_add(feature, title or name, name, params, content)
         return True
     except Exception:  # noqa: BLE001 — архив не должен ломать формирование
+        return False
+
+
+def save_batch(feature, files, params=None):
+    """Архивировать уже сохранённый комплект в одной транзакции."""
+    try:
+        db.documents_add_batch(feature, files, params)
+        return True
+    except (OSError, ValueError, sqlite3.Error):
         return False
 
 

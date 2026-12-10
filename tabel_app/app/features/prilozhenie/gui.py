@@ -3,6 +3,7 @@
 import math
 import datetime
 import os
+import re
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -49,6 +50,7 @@ class PrilozhenieWindow(tk.Toplevel):
         self.departments = storage.list_departments()
         self.result = None
         self.workers = []
+        self.visible_workers = []
 
         self._build_ui()
         self._reload_departments_combo()
@@ -61,7 +63,8 @@ class PrilozhenieWindow(tk.Toplevel):
 
         ttk.Label(top, text="Отделение:").grid(row=0, column=0, sticky="w")
         self.dept_var = tk.StringVar()
-        self.dept_combo = ttk.Combobox(top, textvariable=self.dept_var, state="readonly", width=46)
+        self.dept_combo = ttk.Combobox(top, textvariable=self.dept_var, state="readonly", width=46,
+                                       postcommand=self._refresh_departments)
         self.dept_combo.grid(row=0, column=1, sticky="w", padx=6)
         self.dept_combo.bind("<<ComboboxSelected>>", lambda e: self._recompute())
 
@@ -144,18 +147,30 @@ class PrilozhenieWindow(tk.Toplevel):
         return year, month
 
     def _reload_departments_combo(self):
-        names = [d["name"] for d in self.departments]
-        self.dept_combo["values"] = names
-        if self.departments and self.dept_combo.current() < 0:
-            self.dept_combo.current(ui_state.dept_index("prilozhenie", names))
+        names = [dept["name"] for dept in self.departments]
+        captions = []
+        for dept in self.departments:
+            number = re.search(r"№\s*(\d+)", dept["name"]) or re.fullmatch(
+                r"(?:otd)?(\d+)", dept.get("ext_id") or "", re.I)
+            captions.append(f"ОСОД № {number[1]}" if number else dept["name"])
+        old_index = ui_state.dept_index(FEATURE_KEY, names)
+        self.dept_combo["values"] = captions
+        if captions:
+            self.dept_combo.current(old_index)
         self._recompute()
+
+    def _refresh_departments(self):
+        departments = storage.list_departments()
+        if departments != self.departments:
+            self.departments = departments
+            self._reload_departments_combo()
 
     def _selected_worker(self):
         sel = self.tree.selection()
         if not sel:
             return None
         eid = int(sel[0])
-        for w in self.workers:
+        for w in self.visible_workers:
             if w.employee_id == eid:
                 return w
         return None
@@ -176,12 +191,17 @@ class PrilozhenieWindow(tk.Toplevel):
             messagebox.showerror("Ошибка расчёта", str(e))
             return
         self.workers = workers
+        self.visible_workers = storage.get_workers(dept_id, only_active=False)
+        ui_state.set_last_dept(FEATURE_KEY, dept["name"])
         self.result = result
         self._absences = storage.get_absences(dept_id, year, month)
         self._refresh_tree()
         self._refresh_warnings()
         wd = result["nworkdays"]
         gt = result["grand_total"]
+        if not workers and self.visible_workers:
+            self.info.config(text="Откройте «Нагрузка сотрудника…», чтобы включить соцработника в расчёт.")
+            return
         self.info.config(
             text=f"Рабочих дней: {wd}.  Итого: город {_fmt(gt['gor'])}, "
                  f"частный {_fmt(gt['chast'])}, вместе {_fmt(result['grand_combined'])} чел/дней."
@@ -190,10 +210,10 @@ class PrilozhenieWindow(tk.Toplevel):
     def _refresh_tree(self):
         self.tree.delete(*self.tree.get_children())
         by_id = {w["employee_id"]: w for w in self.result["workers"]}
-        for w in self.workers:
+        for w in self.visible_workers:
             r = by_id.get(w.employee_id, {})
             tot = r.get("totals", {"gor": 0, "chast": 0})
-            tags = []
+            tags = [] if w.active else ["inactive"]
             # пометить превышение порога в каком-либо дне
             over = any(
                 (r.get("grid", {}).get(s, {}).get(d) or 0) > THRESHOLD[s]
@@ -290,7 +310,7 @@ class PrilozhenieWindow(tk.Toplevel):
 
     def _redistribute(self):
         dept_id = self._current_dept_id()
-        if dept_id is None:
+        if dept_id is None or not self.workers:
             return
         year, month = self._year_month()
         dlg = RedistributionDialog(self, dept_id, year, month, self.workers,
@@ -306,7 +326,8 @@ class PrilozhenieWindow(tk.Toplevel):
             messagebox.showwarning("Нет отделения", "Выберите отделение.")
             return
         if not self.workers:
-            messagebox.showwarning("Нет сотрудников", "В отделении нет активных соцработников.")
+            messagebox.showwarning("Нет активных соцработников",
+                                   "Выберите сотрудника и включите его через «Нагрузка сотрудника…».")
             return
         year, month = self._year_month()
         if self.result and self.result.get("warnings"):
@@ -325,7 +346,6 @@ class PrilozhenieWindow(tk.Toplevel):
         if not out:
             return
         ui_state.set_last_dir(out, "save")
-        ui_state.set_last_dept("prilozhenie", self.dept_var.get())
         self.status.config(text="Формирование файла…")
         self.gen_btn.config(state="disabled")
         self.update_idletasks()

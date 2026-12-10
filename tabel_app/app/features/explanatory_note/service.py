@@ -10,6 +10,7 @@ from odf.style import (FontFace, MasterPage, PageLayout, PageLayoutProperties, P
                        Style, TabStop, TabStops, TextProperties)
 from odf.text import P, Tab
 
+from ...core.names import inflect_name
 from ..peresmotr.service import end_date
 from ..reestr.parser import parse_ipsu
 
@@ -51,7 +52,7 @@ def default_end(record):
     return date.strftime("%d.%m.%Y") if date else ""
 
 
-def compose(record, reason, end):
+def compose(record, reason, end, *, dative_name=None):
     if reason not in REASONS:
         raise ValueError("Выберите причину окончания обслуживания.")
     for value, title in ((record.fio, "ФИО"), (record.address, "адрес"), (record.ipsu_num, "номер ИППСУ")):
@@ -61,10 +62,19 @@ def compose(record, reason, end):
     issued = _date(record.issue_date, "Проверьте дату выдачи ИППСУ в отчёте")
     end = _date(end, "Проверьте дату окончания обслуживания")
     completion = "частично" if REASONS[reason] else "полностью"
+    fio = (dative_name or "").strip() or inflect_name(record.fio, case="dative")
+    # Отчёт обычно содержит отчество. Ручная форма ФИО помогает в редких случаях.
+    patronymic = record.fio.rsplit(maxsplit=1)[-1].casefold()
+    resident = "проживающему" if patronymic.endswith(("ич", "ыч")) else "проживающей"
+    suffix = f"(ИППСУ № {record.ipsu_num} от {issued})"
+    if reason == "В связи с необходимостью пересмотра":
+        suffix = f", {suffix}"
+    else:
+        suffix = " " + suffix
     return (
-        f"{ORGANIZATION} сообщает, что социальные услуги оказаны {completion} по {end}"
-        f"{REASONS[reason]}. Получатель — {record.fio}, {born} г. р., адрес: "
-        f"{record.address.rstrip(' .')} (ИППСУ № {record.ipsu_num} от {issued})."
+        f"{ORGANIZATION} сообщает, что предоставление социальных услуг {fio}, {born} г. р., "
+        f"{resident} по адресу: {record.address.rstrip(' .')} выполнено {completion} по {end}"
+        f"{REASONS[reason]}{suffix}."
     )
 
 
@@ -100,7 +110,7 @@ def save_note(path, body):
     to_first = paragraph_style("RecipientFirst", first=True, bold=True, marginleft="8.5cm")
     to = paragraph_style("Recipient", bold=True, marginleft="8.5cm")
     title = paragraph_style("NoteTitle", bold=True, textalign="center", margintop="1cm", marginbottom="0.6cm")
-    content = paragraph_style("NoteBody", textalign="center", lineheight="120%")
+    content = paragraph_style("NoteBody", textalign="justify", textindent="1.25cm", lineheight="120%")
     signature = paragraph_style("Signature", bold=True, margintop="0.8cm")
     stops = TabStops()
     stops.addElement(TabStop(position="17cm", type="right"))

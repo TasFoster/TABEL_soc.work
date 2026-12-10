@@ -23,6 +23,7 @@ import datetime
 import glob
 import json
 import os
+import re
 import sqlite3
 from contextlib import closing
 
@@ -365,6 +366,7 @@ def ensure_seeded():
       • ts_migrated   — однократный перенос правок состава/настроек/календаря,
                         сделанных в «Табеле» в JSON после засева, в базу;
       • reestr_seeded — однократная загрузка клиентов/групп «Реестра» в базу.
+      • otd2_restored — однократное добавление отсутствующего отделения № 2.
     В рамках процесса выполняется один раз (далее — пустышка).
     """
     global _ENSURED
@@ -374,6 +376,7 @@ def ensure_seeded():
     conn = get_conn()
     try:
         init_db(conn)  # создаст и новые таблицы (CREATE TABLE IF NOT EXISTS)
+        conn.execute("BEGIN IMMEDIATE")
         fresh = not _meta_get(conn, "seeded")
         if fresh:
             _seed_departments_employees(conn)
@@ -385,6 +388,9 @@ def ensure_seeded():
         if not _meta_get(conn, "ts_migrated"):
             _migrate_timesheet_from_json(conn)
             _meta_set(conn, "ts_migrated", "1")
+        if not _meta_get(conn, "otd2_restored"):
+            _restore_otd2(conn)
+            _meta_set(conn, "otd2_restored", "1")
         if not _meta_get(conn, "reestr_seeded"):
             _seed_reestr(conn)
             _meta_set(conn, "reestr_seeded", "1")
@@ -394,14 +400,17 @@ def ensure_seeded():
     _ENSURED = True
 
 
-def _read_timesheet_json(name):
-    """Прочитать JSON Табеля (из data/timesheet или из значений по умолчанию)."""
-    pkg = os.path.join(
+def _timesheet_package():
+    return os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "features", "timesheet",
     )
+
+
+def _read_timesheet_json(name):
+    """Прочитать JSON Табеля (из data/timesheet или из значений по умолчанию)."""
     try:
-        return _storage.load_json("timesheet", pkg, name)
+        return _storage.load_json("timesheet", _timesheet_package(), name)
     except Exception:  # noqa: BLE001 — нет файла/значения по умолчанию
         return None
 
@@ -410,22 +419,43 @@ def _seed_departments_employees(conn):
     data = _read_timesheet_json("departments.json")
     if not data:
         return
-    for di, dept in enumerate(data.get("departments", [])):
-        cur = conn.execute(
-            "INSERT INTO departments(ext_id,name,organization,responsible_fio,"
-            "responsible_position,sort_order) VALUES(?,?,?,?,?,?)",
-            (dept.get("id"), dept.get("name", ""), dept.get("organization", ""),
-             dept.get("responsible_fio", ""), dept.get("responsible_position", ""), di),
+    for order, department in enumerate(data.get("departments", [])):
+        _insert_seed_department(conn, department, order)
+
+
+def _insert_seed_department(conn, department, order):
+    cursor = conn.execute(
+        "INSERT INTO departments(ext_id,name,organization,responsible_fio,"
+        "responsible_position,sort_order) VALUES(?,?,?,?,?,?)",
+        (department.get("id"), department.get("name", ""), department.get("organization", ""),
+         department.get("responsible_fio", ""), department.get("responsible_position", ""), order),
+    )
+    for order, employee in enumerate(department.get("employees", [])):
+        conn.execute(
+            "INSERT INTO employees(dept_id,n,fio,tab_number,oklad,position,sort_order)"
+            " VALUES(?,?,?,?,?,?,?)",
+            (cursor.lastrowid, employee.get("n", order + 1), employee.get("fio", ""),
+             str(employee.get("tab_number", "")), _num(employee.get("oklad")),
+             employee.get("position", ""), order),
         )
-        dept_id = cur.lastrowid
-        for ei, emp in enumerate(dept.get("employees", [])):
-            conn.execute(
-                "INSERT INTO employees(dept_id,n,fio,tab_number,oklad,position,sort_order)"
-                " VALUES(?,?,?,?,?,?,?)",
-                (dept_id, emp.get("n", ei + 1), emp.get("fio", ""),
-                 str(emp.get("tab_number", "")), _num(emp.get("oklad")),
-                 emp.get("position", ""), ei),
-            )
+    return cursor.lastrowid
+
+
+def _restore_otd2(conn):
+    """Добавить восстановленный состав только при отсутствии отделения № 2."""
+    for department in conn.execute("SELECT ext_id, name FROM departments"):
+        ext_id = (department["ext_id"] or "").strip().casefold()
+        name = department["name"]
+        if ext_id in {"otd2", "2"} or re.search(r"^\s*(?:отделение\b|отд\.)[^№\d]*№?\s*0*2\b", name, re.I):
+            return
+
+    resource_dir = _storage.feature_resource_dir("timesheet", _timesheet_package())
+    with open(os.path.join(resource_dir, "data", "departments.json"), encoding="utf-8") as source:
+        departments = json.load(source)["departments"]
+    seed = next(department for department in departments if department["id"] == "otd2")
+    order = conn.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM departments").fetchone()[0]
+    department_id = _insert_seed_department(conn, seed, order)
+    _seed_pril_loads(conn, department_id=department_id)
 
 
 def _seed_settings(conn):
@@ -455,7 +485,7 @@ def _seed_calendar(conn):
         )
 
 
-def _seed_pril_loads(conn):
+def _seed_pril_loads(conn, *, department_id=None):
     """Засеять постоянную нагрузку соцработников из loads_seed.json (по ФИО)."""
     pkg = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -470,7 +500,10 @@ def _seed_pril_loads(conn):
     if seed:
         for item in seed:
             by_fio[_norm_fio(item.get("fio", ""))] = item
-    rows = conn.execute("SELECT id, fio FROM employees").fetchall()
+    if department_id is None:
+        rows = conn.execute("SELECT id, fio FROM employees")
+    else:
+        rows = conn.execute("SELECT id, fio FROM employees WHERE dept_id=?", (department_id,))
     for row in rows:
         item = by_fio.get(_norm_fio(row["fio"]))
         if item is None:

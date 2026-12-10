@@ -12,7 +12,7 @@ from zipfile import BadZipFile
 
 from lxml.etree import XMLSyntaxError
 
-from ...core.storage import feature_data_dir
+from ...core import db
 from . import grid_engine, page_engine, sheets, word
 
 
@@ -137,11 +137,9 @@ def apply_edits(path, dest, edits):
 
 @contextmanager
 def _connect():
-    path = Path(feature_data_dir("smart_edit")) / "templates.sqlite3"
     try:
-        with closing(sqlite3.connect(path)) as conn, conn:
-            conn.execute("CREATE TABLE IF NOT EXISTS templates "
-                         "(name TEXT PRIMARY KEY, format TEXT NOT NULL, edits TEXT NOT NULL)")
+        db.ensure_seeded()
+        with closing(db.get_conn()) as conn, conn:
             yield conn
     except sqlite3.Error as exc:
         raise OSError(f"Не удалось открыть или обновить хранилище шаблонов: {exc}") from exc
@@ -149,7 +147,7 @@ def _connect():
 
 def list_templates():
     with _connect() as conn:
-        return sorted((row[0] for row in conn.execute("SELECT name FROM templates")), key=str.casefold)
+        return sorted((row[0] for row in conn.execute("SELECT name FROM smart_edit_templates")), key=str.casefold)
 
 
 def save_template(name, source_path, edits, *, overwrite=False):
@@ -162,7 +160,7 @@ def save_template(name, source_path, edits, *, overwrite=False):
         raise ValueError("Добавьте хотя бы одну правку.")
     payload = json.dumps(edits, ensure_ascii=False)
     with _connect() as conn:
-        statement = "INSERT INTO templates (name,format,edits) VALUES (?,?,?)"
+        statement = "INSERT INTO smart_edit_templates (name,format,edits) VALUES (?,?,?)"
         if overwrite:
             statement += " ON CONFLICT(name) DO UPDATE SET format=excluded.format, edits=excluded.edits"
         try:
@@ -173,7 +171,7 @@ def save_template(name, source_path, edits, *, overwrite=False):
 
 def load_template(name, source_path=None):
     with _connect() as conn:
-        row = conn.execute("SELECT format, edits FROM templates WHERE name=?", (name,)).fetchone()
+        row = conn.execute("SELECT format, edits FROM smart_edit_templates WHERE name=?", (name,)).fetchone()
     if row is None:
         raise ValueError("Шаблон не найден.")
     if source_path and Path(source_path).suffix.lower() != row[0]:

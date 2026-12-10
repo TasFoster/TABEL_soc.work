@@ -12,7 +12,7 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
-from .core import feedback, ui_state, updater_gui
+from .core import db, feedback, ui_state, updater_gui
 from .core.version import APP_VERSION
 from .core.clipboard import enable_hotkeys
 from .core.documents_gui import open_documents
@@ -73,6 +73,7 @@ class Shell(ctk.CTk):
                          text_color="gray30").pack(side="left", fill="x", expand=True)
 
         # Тихая фоновая проверка обновлений вскоре после старта (не мешает при оффлайне).
+        self.after(500, self._daily_backup)
         self.after(1500, self._silent_update_check)
 
     def _open(self, feat):
@@ -110,6 +111,13 @@ class Shell(ctk.CTk):
 
     def _check_updates(self):
         updater_gui.check_explicit(self)
+
+    def _daily_backup(self):
+        try:
+            db.ensure_seeded()
+            db.backup_db()
+        finally:
+            self.after(60 * 60 * 1000, self._daily_backup)
 
     def _silent_update_check(self):
         try:

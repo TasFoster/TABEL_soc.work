@@ -18,15 +18,8 @@ def load_settings():
     Это решает проблему «JSON — только сид»: на уже существующей установке live-файл
     мог быть создан раньше и не содержать новых ключей (напр. known_series). Слияние
     подтягивает новые ключи из дефолта, не затирая пользовательские значения."""
-    import json
-    user = _core.load_json(FEATURE, _PKG, "settings.json")
-    base = {}
-    try:
-        dpath = os.path.join(_core.feature_resource_dir(FEATURE, _PKG), "data", "settings.json")
-        with open(dpath, "r", encoding="utf-8") as f:
-            base = json.load(f)
-    except Exception:  # noqa: BLE001
-        base = {}
+    user = _db.feature_load(FEATURE, "settings.json", {})
+    base = _core.load_resource_json(FEATURE, _PKG, "settings.json")
     return {**base, **(user or {})}
 
 
@@ -42,15 +35,7 @@ def load_calendar():
 # --------------------------------------------------------------- лексикон подсказок
 def load_lexicon():
     """Накопленный словарь подсказок (значения колонок из прошлых отчётов)."""
-    import json
-    path = os.path.join(_core.feature_data_dir(FEATURE), "lexicon.json")
-    if os.path.exists(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:  # noqa: BLE001
-            return {}
-    return {}
+    return _db.feature_load(FEATURE, "lexicon.json", {})
 
 
 def save_lexicon(obj):
@@ -84,12 +69,7 @@ def template_path():
 
 
 def load_worker_forms():
-    path = os.path.join(_core.feature_data_dir(FEATURE), "worker_forms.json")
-    if os.path.exists(path):
-        import json
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {}
+    return _db.feature_load(FEATURE, "worker_forms.json", {})
 
 
 def save_worker_forms(obj):
@@ -106,9 +86,8 @@ def forms_for(full_name):
 
 
 def remember_forms(full_name, genitive, short):
-    forms = load_worker_forms()
-    forms[full_name.strip()] = {"genitive": genitive.strip(), "short": short.strip()}
-    save_worker_forms(forms)
+    _db.feature_update_mapping(FEATURE, "worker_forms.json", full_name.strip(),
+                               {"genitive": genitive.strip(), "short": short.strip()})
 
 
 # --------------------------------------------------------------- авто-склонение

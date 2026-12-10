@@ -59,7 +59,7 @@ class LegacyExcelTest(unittest.TestCase):
     def test_template_round_trip_preserves_formulas_and_sheet_structure(self):
         target = self.folder / "Копия.xls"
         action = {"type": "set_cell", "sheet": "Реестр", "row": 0, "col": 0, "before": "6", "value": "9"}
-        with patch.object(service, "feature_data_dir", return_value=self.folder):
+        with patch("app.core.storage.app_base_dir", return_value=self.folder):
             service.save_template("Реестр", self.source, [action])
             service.apply_edits(self.source, target, service.load_template("Реестр", self.source))
         with xlrd.open_workbook(target, formatting_info=True) as book:

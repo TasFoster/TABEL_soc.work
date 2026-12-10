@@ -12,7 +12,7 @@ class TemplateStorageTests(unittest.TestCase):
     def test_reopen_extend_and_conflict(self):
         first = dict(key="A1", before="июнь", after="июль")
         second = dict(key="A2", before="1", after="2")
-        with tempfile.TemporaryDirectory() as folder, patch.object(service, "feature_data_dir", return_value=folder):
+        with tempfile.TemporaryDirectory() as folder, patch("app.core.storage.app_base_dir", return_value=folder):
             service.save_template("Месяц", "отчёт.csv", [first])
             self.assertEqual(service.list_templates(), ["Месяц"])
             with self.assertRaises(FileExistsError):
@@ -41,7 +41,7 @@ class TemplateStorageTests(unittest.TestCase):
 
     def test_reopen_visual_template_and_apply_on_another_workbook(self):
         from openpyxl import Workbook, load_workbook
-        with tempfile.TemporaryDirectory() as folder, patch.object(service, "feature_data_dir", return_value=folder):
+        with tempfile.TemporaryDirectory() as folder, patch("app.core.storage.app_base_dir", return_value=folder):
             paths = [Path(folder) / f"{name}.xlsx" for name in ("образец", "новый", "результат")]
             for index, path in enumerate(paths[:2]):
                 book = Workbook()

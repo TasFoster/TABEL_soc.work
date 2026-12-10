@@ -1,16 +1,7 @@
-"""Общее хранилище данных приложения (для всех функций).
-
-Каждая функция (feature) хранит свои данные в отдельной подпапке:
-    <рядом с программой>/data/<feature>/...   — редактируемые пользователем данные
-    <ресурсы>/features/<feature>/data/...      — значения по умолчанию (зашиты в .exe)
-    <ресурсы>/features/<feature>/templates/... — шаблоны только для чтения
-
-Установленный пакет для Linux хранит пользовательские данные в XDG_DATA_HOME.
-"""
+"""Пути приложения, встроенные ресурсы и доступ к пользовательским данным."""
 
 import json
 import os
-import shutil
 import sys
 
 
@@ -47,33 +38,37 @@ def feature_resource_dir(feature, dev_package_dir):
     return dev_package_dir
 
 
-def feature_data_dir(feature):
-    d = os.path.join(app_base_dir(), "data", feature)
-    os.makedirs(d, exist_ok=True)
-    return d
+def legacy_data_path(feature, name):
+    return os.path.join(app_base_dir(), "data", feature, name)
 
 
-def _ensure_data_file(feature, dev_package_dir, name):
-    target = os.path.join(feature_data_dir(feature), name)
-    if not os.path.exists(target):
-        default = os.path.join(feature_resource_dir(feature, dev_package_dir), "data", name)
-        if os.path.exists(default):
-            shutil.copy(default, target)
-    return target
+def load_resource_json(feature, dev_package_dir, name):
+    path = os.path.join(feature_resource_dir(feature, dev_package_dir), "data", name)
+    with open(path, encoding="utf-8-sig") as source:
+        return json.load(source)
+
+
+def load_legacy_json(feature, dev_package_dir, name):
+    """Только для первоначальной миграции старого справочника."""
+    try:
+        with open(legacy_data_path(feature, name), encoding="utf-8-sig") as source:
+            return json.load(source)
+    except FileNotFoundError:
+        return load_resource_json(feature, dev_package_dir, name)
 
 
 def load_json(feature, dev_package_dir, name):
-    path = _ensure_data_file(feature, dev_package_dir, name)
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    from . import db
+
+    missing = object()
+    result = db.feature_load(feature, name, missing)
+    return load_resource_json(feature, dev_package_dir, name) if result is missing else result
 
 
 def save_json(feature, name, obj):
-    path = os.path.join(feature_data_dir(feature), name)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    from . import db
+
+    db.feature_save_many(feature, {name: obj})
 
 
 def template_path(feature, dev_package_dir, filename):

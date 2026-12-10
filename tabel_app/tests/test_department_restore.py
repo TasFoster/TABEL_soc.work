@@ -45,8 +45,8 @@ class DepartmentRestoreTest(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT load_gor FROM pril_load_default WHERE employee_id=50").fetchone()[0], 7)
             self.assertEqual(db.read_settings(conn), {"test": "saved"})
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
-        backups = sorted((self.root / "data" / "backups").glob("*.db"))
-        with closing(sqlite3.connect(backups[0])) as before:
+        backup = self.root / "data" / "backups" / "app-before-unified.db"
+        with closing(sqlite3.connect(backup)) as before:
             self.assertEqual(before.execute("SELECT ext_id FROM departments").fetchall(), [("otd9",)])
 
     def test_existing_department_with_custom_id_keeps_local_roster(self):

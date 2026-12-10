@@ -1,46 +1,26 @@
-"""Небольшое общее состояние интерфейса между сеансами (JSON в data/_app).
+"""Настройки интерфейса между сеансами."""
 
-Хранит мелочи удобства, не относящиеся к доменным данным: пропущенную версию
-обновления, последние папки сохранения, последний выбор месяца/года/отделения и т.п.
-Ошибки чтения/записи не критичны — функции возвращают значения по умолчанию.
-"""
-
-import json
 import os
+import sqlite3
 
-from . import storage
+from . import db
 
 _FEATURE = "_app"
 _FILE = "ui_state.json"
 
 
-def _path():
-    return os.path.join(storage.feature_data_dir(_FEATURE), _FILE)
-
-
-def load():
-    try:
-        with open(_path(), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:  # noqa: BLE001
-        return {}
-
-
-def save(obj):
-    try:
-        storage.save_json(_FEATURE, _FILE, obj)
-    except Exception:  # noqa: BLE001
-        pass
-
-
 def get(key, default=None):
-    return load().get(key, default)
+    try:
+        return db.feature_load(_FEATURE, _FILE, {}).get(key, default)
+    except (OSError, ValueError, sqlite3.Error):
+        return default
 
 
 def set_key(key, value):
-    d = load()
-    d[key] = value
-    save(d)
+    try:
+        db.feature_update_mapping(_FEATURE, _FILE, key, value)
+    except (OSError, ValueError, sqlite3.Error):
+        pass
 
 
 # --- авто-обновление --------------------------------------------------------------

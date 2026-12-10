@@ -1,31 +1,14 @@
-"""Общая база данных приложения (SQLite) — единое хранилище для всех функций.
-
-Файл базы:  <рядом с программой>/data/app.db
-
-Единый источник правды для ВСЕХ трёх функций:
-  • отделения, сотрудники, реквизиты/подписи, производственный календарь;
-  • таблицы функции «Приложение к табелю» (нагрузка/периоды/отсутствия/перераспред.);
-  • клиенты «Реестра» и их группы по соцработникам (reestr_*).
-
-«Табель» и «Реестр» читают/пишут эту же базу (через свои storage-обёртки), поэтому
-правки состава отделения, данных соцработника и клиентов видны во всех функциях и
-сохраняются между запусками.
-
-Засев и перенос данных делает ensure_seeded() в виде идемпотентных шагов с флагами в
-таблице meta (seeded / ts_migrated / reestr_seeded). При обновлении уже работающей
-базы правки из прежних JSON переносятся однократно, причём id сотрудников сохраняются
-(сверка по табельному/ФИО), чтобы не потерять привязанные данные «Приложения».
-
-Слой намеренно тонкий: соединение + схема + засев/миграция + простые помощники.
-"""
+"""Общая SQLite приложения: схема, миграции, резервные копии и перенос данных."""
 
 import datetime
-import glob
 import json
+import logging
 import os
 import re
 import sqlite3
+import tempfile
 from contextlib import closing
+from pathlib import Path
 
 from . import storage as _storage
 
@@ -54,6 +37,19 @@ CREATE TABLE IF NOT EXISTS employees (
 CREATE TABLE IF NOT EXISTS settings_kv (
     key   TEXT PRIMARY KEY,
     value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS feature_data (
+    feature TEXT NOT NULL,
+    name    TEXT NOT NULL,
+    value   TEXT NOT NULL,
+    PRIMARY KEY (feature, name)
+);
+
+CREATE TABLE IF NOT EXISTS smart_edit_templates (
+    name   TEXT PRIMARY KEY,
+    format TEXT NOT NULL,
+    edits  TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS feature_checklists (
@@ -195,119 +191,201 @@ def backup_dir():
     return d
 
 
-def _embed_protocol_files(connection):
-    """Дополнительные JSON хранятся внутри переносимой копии SQLite."""
-    from pathlib import Path
-    connection.execute("CREATE TABLE IF NOT EXISTS transfer_files (name TEXT PRIMARY KEY, content BLOB NOT NULL)")
-    connection.execute("DELETE FROM transfer_files")
-    folder = Path(_storage.app_base_dir()) / "data" / "protokol"
-    for pattern in ("draft_*.json", "history_*.json"):
-        for path in folder.glob(pattern):
-            connection.execute("INSERT INTO transfer_files VALUES (?, ?)", (path.name, path.read_bytes()))
-    connection.commit()
+_UNIFIED_DATA = "unified_feature_data"
+_LEGACY_JSON = {
+    "_app": ("ui_state.json",),
+    "proezd": ("settings.json", "lexicon.json", "worker_forms.json"),
+    "reestr": ("settings.json",),
+    "gos_zadanie": ("services_seed.json",),
+    "protokol": ("plan.json", "draft_*.json", "history_*.json"),
+    "file_completion": ("rules.json", "rules_*.json"),
+}
 
 
-def _snapshot(dest):
-    import contextlib
-    with contextlib.closing(sqlite3.connect(db_path())) as source:
-        with contextlib.closing(sqlite3.connect(dest)) as target:
-            source.backup(target)
-            _embed_protocol_files(target)
+def _has_table(conn, name):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
 
 
-def backup_db(keep=10):
-    """Сделать резервную копию app.db (если есть) в data/backups с ротацией (последние keep).
+def _readonly(path):
+    return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
 
-    Вызывается один раз при запуске ДО миграции схемы — чтобы при сбое было откуда
-    восстановиться. На свежей установке (файла ещё нет) ничего не делает."""
-    src = db_path()
-    if not os.path.exists(src) or os.path.getsize(src) == 0:
+
+def _old_protocol_rows(conn):
+    if not _has_table(conn, "transfer_files"):
         return None
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    dest = os.path.join(backup_dir(), f"app-{stamp}.db")
+    rows = []
+    for name, content in conn.execute("SELECT name, content FROM transfer_files"):
+        if not re.fullmatch(r"(?:draft_[A-Za-z0-9_]+|history_[a-f0-9]+)\.json", name):
+            raise ValueError("Недопустимое имя файла в копии.")
+        rows.append(("protokol", name, json.dumps(json.loads(content), ensure_ascii=False)))
+    return rows
+
+
+def _migrate_feature_data(conn):
+    _insert_feature_rows(conn, _old_protocol_rows(conn) or ())
+    data = Path(db_path()).parent
+    for feature, patterns in _LEGACY_JSON.items():
+        for pattern in patterns:
+            for path in sorted((data / feature).glob(pattern)):
+                if not path.is_file():
+                    continue
+                try:
+                    value = json.loads(path.read_text(encoding="utf-8-sig"))
+                except (UnicodeError, ValueError):
+                    logging.getLogger(__name__).warning("Пропущен повреждённый файл %s", path.name)
+                    continue
+                _insert_feature_rows(conn, [(feature, path.name, json.dumps(value, ensure_ascii=False))])
+    old_templates = data / "smart_edit" / "templates.sqlite3"
+    if old_templates.is_file():
+        with closing(_readonly(old_templates)) as source:
+            if _has_table(source, "templates"):
+                conn.executemany("INSERT OR IGNORE INTO smart_edit_templates VALUES (?, ?, ?)",
+                                 source.execute("SELECT name, format, edits FROM templates"))
+    conn.execute("DROP TABLE IF EXISTS transfer_files")
+    _meta_set(conn, _UNIFIED_DATA, "1")
+
+
+def _insert_feature_rows(conn, rows):
+    conn.executemany("INSERT INTO feature_data VALUES (?, ?, ?) ON CONFLICT(feature,name) DO NOTHING", rows)
+
+
+def feature_load(feature, name, default=None):
+    ensure_seeded()
+    with closing(get_conn()) as conn:
+        row = conn.execute("SELECT value FROM feature_data WHERE feature=? AND name=?", (feature, name)).fetchone()
+    return json.loads(row[0]) if row else default
+
+
+def feature_list(feature, pattern):
+    ensure_seeded()
+    with closing(get_conn()) as conn:
+        rows = conn.execute("SELECT value FROM feature_data WHERE feature=? AND name GLOB ? ORDER BY name",
+                            (feature, pattern))
+        return [json.loads(row[0]) for row in rows]
+
+
+def feature_save_many(feature, items):
+    ensure_seeded()
+    with closing(get_conn()) as conn, conn:
+        conn.executemany(
+            "INSERT INTO feature_data VALUES (?, ?, ?) "
+            "ON CONFLICT(feature,name) DO UPDATE SET value=excluded.value",
+            ((feature, name, json.dumps(value, ensure_ascii=False)) for name, value in items.items()),
+        )
+
+
+def feature_update_mapping(feature, name, key, value):
+    ensure_seeded()
+    with closing(get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value FROM feature_data WHERE feature=? AND name=?", (feature, name)).fetchone()
+        items = json.loads(row[0]) if row else {}
+        items[key] = value
+        conn.execute(
+            "INSERT INTO feature_data VALUES (?, ?, ?) "
+            "ON CONFLICT(feature,name) DO UPDATE SET value=excluded.value",
+            (feature, name, json.dumps(items, ensure_ascii=False)),
+        )
+
+
+def _copy_sqlite(src, dest):
+    with closing(_readonly(src)) as source, closing(sqlite3.connect(dest)) as target:
+        source.backup(target)
+
+
+def _snapshot(dest, *, replace=True):
+    fd, temporary = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(dest)), suffix=".db")
+    os.close(fd)
     try:
-        _snapshot(dest)
-    except Exception:
-        if os.path.exists(dest):
-            os.remove(dest)
+        _copy_sqlite(db_path(), temporary)
+        if replace:
+            os.replace(temporary, dest)
+        else:
+            try:
+                os.link(temporary, dest)
+            except FileExistsError:
+                pass
+            except OSError:
+                # Например, диск с FAT. Один файл на дату и на таких носителях.
+                if not os.path.exists(dest):
+                    os.replace(temporary, dest)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def backup_db(keep=10, *, reason="daily"):
+    """Резервная копия SQLite. Автоматическая — одна на календарную дату."""
+    src = db_path()
+    if not os.path.isfile(src) or not os.path.getsize(src):
         return None
-    files = sorted(glob.glob(os.path.join(backup_dir(), "app-*.db")))
-    for old in files[:-keep]:
-        try:
-            os.remove(old)
-        except OSError:
-            pass
+    now = datetime.datetime.now()
+    if reason == "before-migration":
+        filename = "app-before-unified.db"
+    elif reason == "before-import":
+        filename = f"app-import-{now:%Y%m%d-%H%M%S-%f}.db"
+    else:
+        filename = f"app-{now:%Y%m%d}.db"
+    try:
+        folder = backup_dir()
+        dest = os.path.join(folder, filename)
+        if os.path.exists(dest):
+            return dest
+        _snapshot(dest, replace=False)
+    except (OSError, sqlite3.Error):
+        logging.getLogger(__name__).exception("Не удалось создать резервную копию SQLite")
+        return None
+    if reason == "daily":
+        files = sorted(p for p in Path(folder).glob("app-????????.db")
+                       if re.fullmatch(r"app-\d{8}\.db", p.name))
+        for old in files[:-max(1, keep)]:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
     return dest
 
 
 def export_db(dest):
-    """Единая копия базы, черновиков и истории протоколов."""
+    """Экспортировать согласованную копию всех данных приложения."""
     ensure_seeded()
     if os.path.realpath(dest) == os.path.realpath(db_path()):
         raise ValueError("Выберите отдельный файл для экспорта.")
-    import tempfile
-    fd, temporary = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(dest)), suffix=".db")
-    os.close(fd)
-    try:
-        _snapshot(temporary)
-        os.replace(temporary, dest)
-    finally:
-        if os.path.exists(temporary):
-            os.remove(temporary)
+    _snapshot(dest)
     return dest
 
 
 def import_db(src):
-    """Проверить комплект, сохранить текущие данные и заменить с откатом при ошибке."""
-    import re
-    import shutil
-    import tempfile
-    from pathlib import Path
+    """Проверить и заменить общую базу, сохранив данные, которых нет в старой копии."""
     if os.path.realpath(src) == os.path.realpath(db_path()):
         raise ValueError("Нельзя импортировать рабочую базу в саму себя.")
-    test = sqlite3.connect(Path(src).resolve().as_uri() + "?mode=ro", uri=True)
-    try:
-        if test.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+    with closing(_readonly(src)) as source:
+        if source.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("Повреждённая база данных.")
-        test.execute("SELECT 1 FROM departments LIMIT 1")
-        bundled = test.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='transfer_files'").fetchone()
-        files = test.execute("SELECT name, content FROM transfer_files").fetchall() if bundled else []
-        for name, content in files:
-            if not re.fullmatch(r"(?:draft_[A-Za-z0-9_]+|history_[a-f0-9]+)\.json", name):
-                raise ValueError("Недопустимое имя файла в копии.")
-            json.loads(content)
-    finally:
-        test.close()
-    if os.path.exists(db_path()) and backup_db() is None:
+        source.execute("SELECT 1 FROM departments LIMIT 1")
+        _old_protocol_rows(source)
+    ensure_seeded()
+    if backup_db(reason="before-import") is None:
         raise OSError("Не удалось создать резервную копию. Импорт отменён.")
-    folder = Path(_storage.feature_data_dir("protokol"))
-    # Старые .db не содержат комплект JSON: сохраняем имеющиеся протоколы.
-    with tempfile.TemporaryDirectory(dir=Path(db_path()).parent) as temp:
-        temp = Path(temp)
-        staged = temp / "incoming.db"
-        shutil.copy2(src, staged)
-        old_db = temp / "previous.db"
-        had_db = os.path.exists(db_path())
-        if had_db:
-            shutil.copy2(db_path(), old_db)
-        old_files = {p.name: p.read_bytes() for pattern in ("draft_*.json", "history_*.json") for p in folder.glob(pattern)}
-        try:
-            if bundled:
-                for name in old_files:
-                    (folder / name).unlink()
-                for name, content in files:
-                    (folder / name).write_bytes(content)
-            os.replace(staged, db_path())
-        except Exception:
-            if bundled:
-                for pattern in ("draft_*.json", "history_*.json"):
-                    for path in folder.glob(pattern):
-                        path.unlink()
-                for name, content in old_files.items():
-                    (folder / name).write_bytes(content)
-            if had_db:
-                os.replace(old_db, db_path())
-            raise
+    with tempfile.TemporaryDirectory(dir=Path(db_path()).parent) as folder:
+        staged = Path(folder) / "incoming.db"
+        _copy_sqlite(src, staged)
+        with closing(sqlite3.connect(staged)) as incoming, closing(get_conn()) as previous:
+            incoming.row_factory = sqlite3.Row
+            if not (_has_table(incoming, "meta") and _meta_get(incoming, _UNIFIED_DATA)):
+                bundled = _old_protocol_rows(incoming)
+                init_db(incoming)
+                with incoming:
+                    rows = previous.execute("SELECT feature, name, value FROM feature_data")
+                    _insert_feature_rows(incoming, (
+                        tuple(row) for row in rows if bundled is None or row[0] != "protokol"
+                        or not row[1].startswith(("draft_", "history_"))
+                    ))
+                    _insert_feature_rows(incoming, bundled or ())
+                    incoming.executemany("INSERT OR IGNORE INTO smart_edit_templates VALUES (?, ?, ?)",
+                                         previous.execute("SELECT name, format, edits FROM smart_edit_templates"))
+                    incoming.execute("DROP TABLE IF EXISTS transfer_files")
+                    _meta_set(incoming, _UNIFIED_DATA, "1")
+        os.replace(staged, db_path())
     global _ENSURED
     _ENSURED = False
     return True
@@ -366,13 +444,19 @@ def ensure_seeded():
       • ts_migrated   — однократный перенос правок состава/настроек/календаря,
                         сделанных в «Табеле» в JSON после засева, в базу;
       • reestr_seeded — однократная загрузка клиентов/групп «Реестра» в базу.
-      • otd2_restored — однократное добавление отсутствующего отделения № 2.
+      • otd2_restored — однократное добавление отсутствующего отделения № 2;
+      • unified_feature_data — перенос личных шаблонов и данных из прежних файлов.
     В рамках процесса выполняется один раз (далее — пустышка).
     """
     global _ENSURED
-    if _ENSURED:
+    if _ENSURED == db_path():
         return
-    backup_db()  # резервная копия существующей базы ДО возможной миграции схемы
+    if os.path.isfile(db_path()) and os.path.getsize(db_path()):
+        with closing(_readonly(db_path())) as old:
+            needs_backup = not (_has_table(old, "meta") and
+                                old.execute("SELECT 1 FROM meta WHERE key=?", (_UNIFIED_DATA,)).fetchone())
+        if needs_backup and backup_db(reason="before-migration") is None:
+            raise OSError("Не удалось сохранить копию базы перед обновлением.")
     conn = get_conn()
     try:
         init_db(conn)  # создаст и новые таблицы (CREATE TABLE IF NOT EXISTS)
@@ -394,10 +478,13 @@ def ensure_seeded():
         if not _meta_get(conn, "reestr_seeded"):
             _seed_reestr(conn)
             _meta_set(conn, "reestr_seeded", "1")
+        if not _meta_get(conn, _UNIFIED_DATA):
+            _migrate_feature_data(conn)
         conn.commit()
     finally:
         conn.close()
-    _ENSURED = True
+    _ENSURED = db_path()
+    backup_db()
 
 
 def _timesheet_package():
@@ -410,7 +497,7 @@ def _timesheet_package():
 def _read_timesheet_json(name):
     """Прочитать JSON Табеля (из data/timesheet или из значений по умолчанию)."""
     try:
-        return _storage.load_json("timesheet", _timesheet_package(), name)
+        return _storage.load_legacy_json("timesheet", _timesheet_package(), name)
     except Exception:  # noqa: BLE001 — нет файла/значения по умолчанию
         return None
 
@@ -493,7 +580,7 @@ def _seed_pril_loads(conn, *, department_id=None):
     )
     seed = None
     try:
-        seed = _storage.load_json("prilozhenie", pkg, "loads_seed.json")
+        seed = _storage.load_legacy_json("prilozhenie", pkg, "loads_seed.json")
     except Exception:  # noqa: BLE001
         seed = None
     by_fio = {}
@@ -562,7 +649,7 @@ def _seed_reestr(conn):
     зашитый grouping_seed.json. prev_month.json, если есть, кладём в reestr_kv.
     """
     wm = None
-    user_wm = os.path.join(_storage.feature_data_dir("reestr"), "worker_map.json")
+    user_wm = _storage.legacy_data_path("reestr", "worker_map.json")
     if os.path.exists(user_wm):
         try:
             with open(user_wm, "r", encoding="utf-8") as f:
@@ -575,7 +662,7 @@ def _seed_reestr(conn):
             "features", "reestr",
         )
         try:
-            wm = _storage.load_json("reestr", pkg, "grouping_seed.json")
+            wm = _storage.load_legacy_json("reestr", pkg, "grouping_seed.json")
         except Exception:  # noqa: BLE001
             wm = None
     if wm:
@@ -583,7 +670,7 @@ def _seed_reestr(conn):
             "worker_order": list(wm.get("worker_order", [])),
             "client_worker": dict(wm.get("client_worker", {})),
         })
-    prev_path = os.path.join(_storage.feature_data_dir("reestr"), "prev_month.json")
+    prev_path = _storage.legacy_data_path("reestr", "prev_month.json")
     if os.path.exists(prev_path):
         try:
             with open(prev_path, "r", encoding="utf-8") as f:
@@ -971,6 +1058,17 @@ def documents_add(feature, title, filename, params, content):
              datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
              json.dumps(params or {}, ensure_ascii=False), content))
         conn.commit()
+
+
+def documents_add_batch(feature, files, params):
+    ensure_seeded()
+    created = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    payload = json.dumps(params or {}, ensure_ascii=False)
+    with closing(get_conn()) as conn, conn:
+        conn.executemany(
+            "INSERT INTO documents(feature,title,filename,created_at,params,content) VALUES(?,?,?,?,?,?)",
+            ((feature, filename, filename, created, payload, content) for filename, content in files.items()),
+        )
 
 
 def documents_last_params(feature):

@@ -1,15 +1,12 @@
-import json
 from pathlib import Path
-from ...core import storage
+from ...core import db, storage
 PACKAGE = str(Path(__file__).parent)
 
 def load_rules():
-    default_path = Path(storage.feature_resource_dir('file_completion', PACKAGE)) / 'data/rules.json'
-    defaults = json.loads(default_path.read_text(encoding='utf-8'))
-    path = Path(storage.feature_data_dir('file_completion')) / 'rules.json'
-    if path.exists():
+    defaults = storage.load_resource_json("file_completion", PACKAGE, "rules.json")
+    custom = db.feature_load("file_completion", "rules.json")
+    if custom is not None:
         # Новые типы доступны после обновления, прежние пользовательские правки сохраняются.
-        custom = json.loads(path.read_text(encoding='utf-8'))
         for kind in ('additional', 'paid'):
             standard = defaults[kind][0]
             # Прежний результат теперь является одним из исходных вариантов.
@@ -50,5 +47,5 @@ def save_rules(rules):
     validate_rules(rules)
     old = load_rules()
     from datetime import datetime
-    storage.save_json('file_completion', 'rules_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f')+'.json', old)
-    storage.save_json('file_completion', 'rules.json', rules)
+    version = datetime.now().strftime("rules_%Y%m%d_%H%M%S_%f.json")
+    db.feature_save_many("file_completion", {version: old, "rules.json": rules})

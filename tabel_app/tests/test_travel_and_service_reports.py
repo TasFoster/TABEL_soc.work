@@ -32,7 +32,7 @@ class TravelAndServiceReportTests(unittest.TestCase):
         self.folder = pathlib.Path(temp.name)
 
     def test_travel_remembers_manual_prices_by_full_series(self):
-        with patch.object(travel_storage._core, "feature_data_dir", return_value=self.folder):
+        with patch("app.core.storage.app_base_dir", return_value=self.folder):
             travel_storage.save_settings({
                 "series_prices": {"ВА": 43}, "default_price": 35, "custom_key": "сохранить",
             })

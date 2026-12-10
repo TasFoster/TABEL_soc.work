@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from ...core import storage
+from ...core import db, storage
 from ..timesheet import storage as timesheet
 from ..timesheet.calendar_ru import ProductionCalendar
 
@@ -50,16 +50,11 @@ def _draft_filename(department, year, month):
 
 
 def load_draft(department, year, month):
-    filename = _draft_filename(department, year, month)
-    path = Path(storage.feature_data_dir(FEATURE)) / filename
-    # Если отделение появилось в справочнике после сохранения черновика,
-    # его прежний черновик остаётся доступен.
-    if not path.exists() and department.get("_db_id") is not None:
+    draft = db.feature_load(FEATURE, _draft_filename(department, year, month))
+    if draft is None and department.get("_db_id") is not None:
         fallback = {"number": department_number(department)}
-        path = path.with_name(_draft_filename(fallback, year, month))
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return None
+        return db.feature_load(FEATURE, _draft_filename(fallback, year, month))
+    return draft
 
 
 def save_draft(department, year, month, draft):
@@ -70,14 +65,12 @@ def save_history(department, year, month, draft):
     from datetime import datetime
     from uuid import uuid4
     entry = {"department": department_number(department), "year": year, "month": month,
-             "created": datetime.now().isoformat(timespec="seconds"), "draft": draft}
+             "created": datetime.now().isoformat(timespec="microseconds"), "draft": draft}
     storage.save_json(FEATURE, "history_" + uuid4().hex + ".json", entry)
 
 
 def load_history(department):
-    entries = []
-    for path in Path(storage.feature_data_dir(FEATURE)).glob("history_*.json"):
-        entry = json.loads(path.read_text(encoding="utf-8"))
-        if entry["department"] == department_number(department):
-            entries.append(entry)
+    number = department_number(department)
+    entries = [entry for entry in db.feature_list(FEATURE, "history_*.json")
+               if entry.get("department") == number]
     return sorted(entries, key=lambda entry: entry["created"], reverse=True)

@@ -243,8 +243,8 @@ def save(path, paragraphs):
     doc = OpenDocumentText()
     styles = {}
     for name, align, bold, left, before in (
-        ("to", "start", False, "8.2cm", "0cm"),
-        ("to_name", "start", True, "8.2cm", "0cm"),
+        ("to", "start", False, "6.8cm", "0cm"),
+        ("to_name", "start", True, "6.8cm", "0cm"),
         ("title_first", "center", True, "0cm", "0.45cm"),
         ("title", "center", True, "0cm", "0cm"),
         ("period", "start", False, "0cm", "0.2cm"),

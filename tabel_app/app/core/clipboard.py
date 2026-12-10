@@ -5,15 +5,8 @@
   • Выделить всё — Ctrl+A;
   • Отменить / Повторить — Ctrl+Z / Ctrl+Y.
 
-Почему клавиша определяется по КОДУ (keycode), а не по СИМВОЛУ (keysym):
-  На латинице всё уже работает штатно: Tk по умолчанию привязывает Ctrl+C/V/X/A/Z/Y к
-  виртуальным событиям <<Copy>>/<<Paste>>/<<Cut>>/<<SelectAll>>/<<Undo>>/<<Redo>>.
-  Но на русской раскладке Ctrl+C даёт keysym не `c`, а кириллический символ (и, в
-  зависимости от сборки Tk/Windows, РАЗНЫЙ) — эти виртуальные события не срабатывают,
-  и «горячие клавиши не работают». `keycode` же одинаков независимо от раскладки (это
-  физическая клавиша), поэтому мы ловим Ctrl+<любая раскладка> одним обработчиком
-  `<Control-KeyPress>` и диспетчеризуем по keycode — но ТОЛЬКО когда keysym НЕ латинский
-  (иначе штатный механизм уже отработал, и было бы двойное действие).
+На латинице обрабатываются стандартные события Tk. На русской раскладке
+действие определяется по символу или коду физической клавиши своей платформы.
 
 Отмена/повтор: у tk.Entry/ttk-полей своей истории нет — ведём стек снимков значения
 (и на латинице привязываем его к штатным <<Undo>>/<<Redo>>, а на прочих раскладках —
@@ -24,24 +17,26 @@
 
 import tkinter as tk
 
-# Логическое действие -> (латинские keysym'ы клавиши, её keycode на Windows).
-# keysym нужен, чтобы на латинице НЕ дублировать штатные copy/paste/cut;
-# keycode — универсальный распознаватель клавиши для ЛЮБОЙ раскладки.
+# Linux/X11 и Windows используют разные коды физических клавиш.
 _ACTIONS = {
-    "copy":  (("c",), 67),   # C
-    "paste": (("v",), 86),   # V
-    "cut":   (("x",), 88),   # X
-    "all":   (("a",), 65),   # A
-    "undo":  (("z",), 90),   # Z
-    "redo":  (("y",), 89),   # Y
+    "copy": ("c", "cyrillic_es", 67, 54),
+    "paste": ("v", "cyrillic_em", 86, 55),
+    "cut": ("x", "cyrillic_che", 88, 53),
+    "all": ("a", "cyrillic_ef", 65, 38),
+    "undo": ("z", "cyrillic_ya", 90, 52),
+    "redo": ("y", "cyrillic_en", 89, 29),
 }
-_BY_KEYSYM = {ks: act for act, (kss, _) in _ACTIONS.items() for ks in kss}
-_BY_KEYCODE = {kc: act for act, (_, kc) in _ACTIONS.items()}
+_LATIN = {latin for latin, _, _, _ in _ACTIONS.values()}
+_CYRILLIC = {keysym: action for action, (_, keysym, _, _) in _ACTIONS.items()}
+_KEYCODES = {
+    "win32": {win: action for action, (_, _, win, _) in _ACTIONS.items()},
+    "x11": {x11: action for action, (_, _, _, x11) in _ACTIONS.items()},
+}
+_ALT_MASK = {"win32": 0x20000, "x11": 0x0008}
 _VIRTUAL = {"copy": "<<Copy>>", "paste": "<<Paste>>", "cut": "<<Cut>>"}
 
 # Классы однострочных полей ввода (там ведём свою отмену/повтор и выделение).
 _ENTRY_CLASSES = ("Entry", "TEntry", "Spinbox", "TSpinbox", "TCombobox")
-_ALT_MASK = 0x20000            # бит Alt/AltGr на Windows — такие сочетания не трогаем
 _UNDO_LIMIT = 300
 
 
@@ -71,18 +66,16 @@ def _is_text(w):
 # ------------------------------------------------------------- выделить всё
 def _select_all(event):
     w = event.widget
-    try:                                   # одно­строчные поля (Entry/Combobox/Spinbox)
-        w.selection_range(0, "end")
-        w.icursor("end")
-        return "break"
+    try:
+        if _is_text(w):
+            w.tag_add("sel", "1.0", "end-1c")
+            w.mark_set("insert", "end-1c")
+        else:
+            w.selection_range(0, "end")
+            w.icursor("end")
     except tk.TclError:
-        pass
-    try:                                   # многострочный Text
-        w.tag_add("sel", "1.0", "end-1c")
-        w.mark_set("insert", "end-1c")
-        return "break"
-    except tk.TclError:
-        pass
+        return None
+    return "break"
 
 
 # ----------------------------------------------- отмена/повтор для полей ввода
@@ -152,14 +145,16 @@ def _control_key(event):
     """Ctrl+<клавиша> по keycode — ТОЛЬКО для не-латинских раскладок. На латинице
     возвращает None: там всё делает штатный механизм Tk (виртуальные события) плюс наши
     привязки <<Undo>>/<<Redo>>/<<SelectAll>> (см. enable_hotkeys)."""
-    if event.state & _ALT_MASK:            # Ctrl+Alt / AltGr — не наше
+    w = event.widget
+    platform = w.tk.call("tk", "windowingsystem")
+    if event.state & _ALT_MASK.get(platform, 0):
         return None
-    if event.keysym.lower() in _BY_KEYSYM:  # латиница — обработает штатный Tk
+    keysym = event.keysym.lower()
+    if keysym in _LATIN:
         return None
-    act = _BY_KEYCODE.get(event.keycode)    # прочие раскладки — по коду клавиши
+    act = _CYRILLIC.get(keysym) or _KEYCODES.get(platform, {}).get(event.keycode)
     if act is None:
         return None
-    w = event.widget
     if act == "all":
         return _select_all(event)
     if act == "undo":

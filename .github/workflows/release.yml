@@ -101,7 +101,7 @@ jobs:
           python -m pip install -r tabel_app/requirements-build.txt
           python -c "import tkinter, customtkinter, cv2"
       - name: Check regressions and visibility of window controls on Ubuntu
-        run: xvfb-run -a python -m unittest discover -s tabel_app/tests -v
+        run: xvfb-run -a -s "-screen 0 1280x800x24" python -m unittest discover -s tabel_app/tests -v
       - name: Build Ubuntu amd64 packages
         run: tabel_app/tools/build_deb.sh "$RUNNER_TEMP/tabel-release"
       - name: Keep Ubuntu packages

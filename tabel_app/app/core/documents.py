@@ -28,7 +28,7 @@ FEATURE_TITLES = {
     "file_completion": "Дополнение файлов",
     "smart_edit": "Умное редактирование",
     "explanatory_note": "Пояснительная записка",
-    "leave_memo": "Служебная записка на отпуск",
+    "leave_memo": "Служебные записки",
 }
 
 

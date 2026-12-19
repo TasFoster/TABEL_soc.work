@@ -56,6 +56,7 @@ class LeaveMemoWindow(tk.Toplevel):
 
         report = ttk.Frame(self, padding=10)
         report.pack(fill="x")
+        ttk.Button(report, text="Приём и снятие…", command=self.movement).pack(side="right")
         ttk.Button(report, text="Открыть реестр по оплате…", command=self.open_report).pack(side="left")
         ttk.Label(report, textvariable=self.source).pack(side="left", padx=8, fill="x", expand=True)
 
@@ -101,6 +102,13 @@ class LeaveMemoWindow(tk.Toplevel):
             self.unit.current(0)
             self.change_unit()
         self.refresh()
+
+    def movement(self):
+        from .movement_gui import MovementWindow
+        if self.active_unit < 0:
+            messagebox.showinfo(FEATURE_TITLE, "Выберите отделение.", parent=self)
+            return
+        MovementWindow(self)
 
     def allow_reset(self):
         return not self.assigned or messagebox.askyesno(

@@ -110,8 +110,8 @@ def _covered(n):
     return [CoveredTableCell() for _ in range(max(0, n))]
 
 
-def _sheet(doc, st, name, title, ctx, services, clients, total_mode):
-    """Один лист. total_mode: 'all' (Итого = Всего услуг) или 'sum' (Итого = сумма услуг листа)."""
+def _sheet(doc, st, name, title, ctx, services, clients):
+
     ncols = 2 + len(services) + 2          # №, ФИО, услуги…, Итого, Период
     table = Table(name=name)
     table.addElement(TableColumn(stylename=st["cNum"]))
@@ -156,10 +156,7 @@ def _sheet(doc, st, name, title, ctx, services, clients, total_mode):
         svc_vals = [float(cl.counts.get(s, 0) or 0) for s in services]
         if not any(v > 0 for v in svc_vals):
             continue  # Каждый лист содержит только получателей его категории услуг.
-        if total_mode == "sum":
-            itogo = sum(svc_vals)
-        else:
-            itogo = float(cl.total or 0)
+        itogo = sum(svc_vals)
         idx += 1
         for i, v in enumerate(svc_vals):
             col_sums[i] += v
@@ -200,10 +197,10 @@ def generate(out_path, ctx, clients, main_services, dop_services):
     yr = ctx.get("year", "")
     _sheet(doc, st, "Лист1",
            f"Отчет о выполнении государственного задания за {mn} {yr}",
-           ctx, main_services, clients, total_mode="all")
+           ctx, main_services, clients)
     _sheet(doc, st, "дополнительные",
            f"Отчет о выполнении дополнительных услуг за {mn} {yr}",
-           ctx, dop_services, clients, total_mode="sum")
+           ctx, dop_services, clients)
     doc.save(out_path)
     from ...core.printing import remove_headers_footers
     remove_headers_footers(out_path)

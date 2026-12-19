@@ -28,13 +28,13 @@ class GosFeedbackTest(unittest.TestCase):
             writer.generate(out,{},clients,[main],[dop])
             doc=load(out)
             sheets=doc.spreadsheet.getElementsByType(Table)
-            for sheet,expected,total in ((sheets[0],['Только основные','Обе категории'],10),
+            for sheet,expected,total in ((sheets[0],['Только основные','Обе категории'],5),
                                          (sheets[1],['Только дополнительные','Обе категории'],9)):
                 rows=sheet.getElementsByType(TableRow)
                 data=rows[3:5]
                 self.assertEqual([extractText(r.getElementsByType(TableCell)[1]) for r in data],expected)
                 self.assertEqual([extractText(r.getElementsByType(TableCell)[0]) for r in data],['1','2'])
-                # Сохраняем действующую трактовку основного итога из источника.
+                # Итог каждого листа включает только его услуги.
                 self.assertEqual(float(rows[5].getElementsByType(TableCell)[3].getAttribute('value')),total)
                 text=' '.join(extractText(p) for p in sheet.getElementsByType(P))
                 self.assertNotIn('Без услуг',text)

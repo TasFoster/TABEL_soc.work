@@ -201,11 +201,11 @@ def generate(template_path, out_path, context, keep_open=False):
     ):
         write(r + shift, c, value, r)
 
-    # Ширина колонок из утверждённого образца (единицы BIFF).
-    widths = [1133, 4169, 2413, 1974, 1792, 3364, 1280] + [1206]*14 + [877]*3
+    # Ширины образца в BIFF. Резерв для округления дней в Calc при 63%.
+    widths = [1133, 4169, 2413, 1974, 1792, 3968, 1280] + [1206]*14 + [877]*3
     widths += [1206]*16 + [877, 877, 731, 36, 36] + [1060]*4
     for c, width in enumerate(widths):
-        ws.col(c).width = width
+        ws.col(c).width = int(width * 0.85) if 6 <= c < 42 else width
     for r in range(T_EMP_TOP, T_TAIL_FIRST + shift):
         ws.row(r).height = max(ws.row(r).height, 720)
         ws.row(r).height_mismatch = True

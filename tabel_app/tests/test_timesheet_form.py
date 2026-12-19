@@ -167,17 +167,17 @@ class TimesheetFormTests(unittest.TestCase):
         sheet = book.sheet_by_index(0)
         for row, col in ((2, 12), (3, 12), (14, 1), (15, 6), (75, 11)):
             font = book.font_list[book.xf_list[sheet.cell_xf_index(row, col)].font_index]
-            self.assertEqual(font.height, 200)
+            self.assertEqual(font.height, 160 if row < 14 else 240 if row < 74 else 200)
             self.assertTrue(font.bold)
         template = xlrd.open_workbook(storage.template_path(), formatting_info=True)
         original = template.sheet_by_index(0)
         for row, col in ((11, 0), (12, 6), (13, 5)):
             a = book.font_list[book.xf_list[sheet.cell_xf_index(row, col)].font_index]
             b = template.font_list[template.xf_list[original.cell_xf_index(row, col)].font_index]
-            self.assertEqual((a.height, a.bold), (b.height, b.bold))
+            self.assertEqual((a.height, a.bold), (160, b.bold))
         template.release_resources()
         for col in (1, 3, 5):
-            self.assertFalse(book.xf_list[sheet.cell_xf_index(14, col)].alignment.text_wrapped)
+            self.assertEqual(bool(book.xf_list[sheet.cell_xf_index(14, col)].alignment.text_wrapped), col != 3)
         self.assertTrue(sheet.horizontal_page_breaks)
         for row, first, last in sheet.horizontal_page_breaks:
             self.assertEqual((row-14) % 2, 0)
@@ -192,13 +192,13 @@ class TimesheetFormTests(unittest.TestCase):
             b.release_resources()
 
     def test_scaled_pagination_uses_page_without_changing_rows(self):
-        small, _ = self.generate(count=12)
+        small, _ = self.generate(count=4)
         self.assertEqual(small.sheet_by_index(0).horizontal_page_breaks, [])
         large, _ = self.generate(count=24)
         sheet = large.sheet_by_index(0)
         breaks = sheet.horizontal_page_breaks
-        self.assertEqual(len(breaks), 1)
-        self.assertGreaterEqual((breaks[0][0] - 14) // 2, 12)
+        self.assertGreaterEqual(len(breaks), 2)
+        self.assertEqual(sheet.rowinfo_map[14].height, 720)
         # Исправление не уплотняет сами строки и не уменьшает их шрифт.
         self.assertEqual(sheet.rowinfo_map[14].height, small.sheet_by_index(0).rowinfo_map[14].height)
         self.assertEqual(sheet.colinfo_map[3].width, small.sheet_by_index(0).colinfo_map[3].width)

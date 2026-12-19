@@ -65,7 +65,14 @@ def generate(template_path, out_path, context, keep_open=False):
             if r >= T_EMP_TOP or (r in (2, 3) and c == 12):
                 style.font.height = 200
                 style.font.bold = True
-            if r in (T_EMP_TOP, T_EMP_BOT) and c in (1, 3, 5):
+            if r <= T_HEADER_LAST:
+                style.font.height = 160
+            elif r <= T_EMP_BOT:
+                style.font.height = 240
+            if r in (T_EMP_TOP, T_EMP_BOT) and c in (1, 5):
+                style.alignment.wrap = True
+                style.alignment.shri = False
+            if r in (T_EMP_TOP, T_EMP_BOT) and c == 3:
                 style.alignment.wrap = False
                 style.alignment.shri = True
             formatted[key] = style
@@ -188,29 +195,21 @@ def generate(template_path, out_path, context, keep_open=False):
         (17, 11, context.get("timesheet_hr_fio", "")),
         (20, 3, context.get("responsible_position", "")),
         (20, 11, context.get("responsible_fio", "")),
-        (19, 37, context.get("timesheet_accountant_fio", "")),
+        (19, 22, "Исполнитель"),
+        (19, 26, "Главный бухгалтер"),
+        (19, 37, context.get("timesheet_accountant_fio") or "А.А. Колесникова"),
     ):
         write(r + shift, c, value, r)
 
-    # Размеры идентификационных колонок по содержимому. Длинный текст
-    # остаётся в одной строке с уменьшением до ширины ячейки.
-    def width_for(values, minimum, maximum):
-        return int(min(maximum, max(minimum, max((len(str(v)) for v in values), default=0) + 2)) * 256)
-    fio_width = width_for([e["fio"] for e in employees], 28, 55)
-    ws.col(1).width = max(ws.col(1).width, fio_width - ws.col(2).width)
-    ws.col(3).width = max(ws.col(3).width, width_for([e.get("tab_number", "") for e in employees], 12, 24))
-    ws.col(5).width = max(ws.col(5).width, width_for([e.get("position", "") for e in employees] + ["социальный работник"], 22, 38))
-    for i, employee in enumerate(employees):
-        for r in (T_EMP_TOP + 2*i, T_EMP_BOT + 2*i):
-            ws.row(r).height = max(ws.row(r).height, 300)
-            ws.row(r).height_mismatch = True
-    # Разрывы только между целыми парами. Запас по высоте учитывает
-    # повторяемую шапку и поля A4, масштаб печати никогда не увеличивает лист.
-    # Резерв на округление ширины и различия отрисовки каждого столбца:
-    # без него LibreOffice переносит правые колонки на отдельные страницы.
-    total_width_points = sum((ws.col(c).width / 256 * 7 + 3) * 0.75
-                             for c in range(sheet.ncols))
-    scale = max(10, min(100, math.floor(790 / total_width_points * 100)))
+    # Ширина колонок из утверждённого образца (единицы BIFF).
+    widths = [1133, 4169, 2413, 1974, 1792, 3364, 1280] + [1206]*14 + [877]*3
+    widths += [1206]*16 + [877, 877, 731, 36, 36] + [1060]*4
+    for c, width in enumerate(widths):
+        ws.col(c).width = width
+    for r in range(T_EMP_TOP, T_TAIL_FIRST + shift):
+        ws.row(r).height = max(ws.row(r).height, 720)
+        ws.row(r).height_mismatch = True
+    scale = 63
     header_height = sum(ws.row(r).height for r in range(14))
     # A4 альбомный: 210 мм по высоте, поля по 0.3 дюйма.
     # Переводим полезную высоту обратно в единицы немасштабированного листа.
@@ -225,13 +224,14 @@ def generate(template_path, out_path, context, keep_open=False):
             raise ExcelWriterError("Слишком много строк неявок у одного сотрудника для страницы A4.")
         if used and used + height > budget:
             breaks.append((top, 0, sheet.ncols-1))
+            budget += sum(ws.row(r).height for r in range(10)) if len(breaks) == 1 else 0
             used = 0
         used += height
     tail_height = sum(ws.row(r+shift).height for r in range(T_TAIL_FIRST, T_TAIL_LAST+1))
     if used + tail_height > budget:
         breaks.append((T_TAIL_FIRST+shift, 0, sheet.ncols-1))
     ws.horz_page_breaks = breaks
-    repeat_print_rows(wb, 0, T_HEADER_LAST)
+    repeat_print_rows(wb, 10, T_HEADER_LAST)
     ws.header_str = ws.footer_str = b""
     ws.portrait = False
     ws.paper_size_code = 9  # A4, ширина — один лист, высота по числу сотрудников

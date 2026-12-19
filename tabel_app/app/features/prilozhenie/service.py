@@ -61,12 +61,18 @@ def compute_month(dept_id, year, month):
     """Собрать данные и посчитать приложение (без записи в файл)."""
     storage.ensure_ready()
     dept = storage.get_department(dept_id)
-    workers = storage.get_workers(dept_id, only_active=True)
+    candidates = storage.get_workers(dept_id, only_active=False)
     wd = working_days(year, month)
     nd = days_in_month(year, month)
     periods = storage.get_periods(dept_id, year, month)
     absences = storage.get_absences(dept_id, year, month)
     redistributions = storage.get_redistributions(dept_id, year, month)
+    assigned = {eid for row in redistributions for eid in (row.from_employee_id, row.to_employee_id)}
+    workers = [w for w in candidates if w.active or w.employee_id in assigned]
+    for index, worker in enumerate(workers, 1):
+        worker.n = index
+        if not worker.active:
+            worker.load_gor = worker.load_chast = 0
     result = compute(workers, wd, nd, periods, absences, redistributions)
     return dept, workers, result
 

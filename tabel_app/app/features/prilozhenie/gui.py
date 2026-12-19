@@ -291,7 +291,7 @@ class PrilozhenieWindow(tk.Toplevel):
         dlg = AbsenceDialog(self, w.fio, ndays, _absence_codes())
         self.wait_window(dlg)
         if dlg.result:
-            items = storage.get_absences(dept_id, year, month)
+            items = storage.get_absences(dept_id, year, month, manual_only=True)
             items.append(Absence(w.employee_id, dlg.result["start"], dlg.result["end"],
                                  dlg.result["code"]))
             storage.save_absences(dept_id, year, month, items)
@@ -303,18 +303,18 @@ class PrilozhenieWindow(tk.Toplevel):
             return
         dept_id = self._current_dept_id()
         year, month = self._year_month()
-        items = [a for a in storage.get_absences(dept_id, year, month)
+        items = [a for a in storage.get_absences(dept_id, year, month, manual_only=True)
                  if a.employee_id != w.employee_id]
         storage.save_absences(dept_id, year, month, items)
         self._recompute()
 
     def _redistribute(self):
         dept_id = self._current_dept_id()
-        if dept_id is None or not self.workers:
+        if dept_id is None or not self.visible_workers:
             return
         year, month = self._year_month()
-        dlg = RedistributionDialog(self, dept_id, year, month, self.workers,
-                                   self._absences, self.result)
+        dlg = RedistributionDialog(self, dept_id, year, month, self.visible_workers,
+                                   storage.get_absences(dept_id, year, month), self.result)
         self.wait_window(dlg)
         if dlg.saved:
             storage.save_redistributions(dept_id, year, month, dlg.items)
@@ -624,9 +624,15 @@ class RedistributionDialog(tk.Toplevel):
         ndays = service.days_in_month(self.year, self.month)
         periods = storage.get_periods(self.dept_id, self.year, self.month)
         offered = False
+        missing = set()
         for absence in self.absences:
             worker = self.by_id.get(absence.employee_id)
             if worker is None:
+                continue
+            if (not worker.active or not (worker.load_gor or worker.load_chast)) and not any(
+                    p.employee_id == worker.employee_id and p.value > 0 and
+                    p.day_from <= absence.day_to and p.day_to >= absence.day_from for p in periods):
+                missing.add(worker.fio)
                 continue
             for sector in ("gor", "chast"):
                 while True:
@@ -644,8 +650,12 @@ class RedistributionDialog(tk.Toplevel):
                         break
                     self.items.append(dlg.result)
                     self._refresh()
-        if not offered:
-            messagebox.showinfo("Авто-черновик", "Свободной нагрузки по отсутствиям нет.", parent=self)
+        if missing:
+            messagebox.showinfo("Авто-черновик", "В приложении к табелю откройте «Нагрузка сотрудника…», "
+                                "включите расчёт и задайте нагрузку для: " + ", ".join(sorted(missing)), parent=self)
+        elif not offered:
+            messagebox.showinfo("Авто-черновик", "Нагрузка уже распределена или равна нулю."
+                                if self.absences else "Укажите отсутствие в табеле или приложении за этот месяц.", parent=self)
 
     def _edit_row(self, event=None):
         selection = self.tree.selection()

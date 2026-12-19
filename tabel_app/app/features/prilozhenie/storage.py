@@ -117,15 +117,28 @@ def save_periods(dept_id, year, month, periods):
 
 
 # --------------------------------------------------------------- отсутствия
-def get_absences(dept_id, year, month):
+def get_absences(dept_id, year, month, *, manual_only=False):
     with closing(_db.get_conn()) as conn, conn:
         rows = conn.execute(
             "SELECT a.* FROM pril_absence a JOIN employees e ON e.id=a.employee_id "
             "WHERE e.dept_id=? AND a.year=? AND a.month=?",
             (dept_id, year, month),
         ).fetchall()
-        return [Absence(r["employee_id"], r["day_from"], r["day_to"], r["code"] or "")
+        items = [Absence(r["employee_id"], r["day_from"], r["day_to"], r["code"] or "")
                 for r in rows]
+
+        if manual_only:
+            return items
+        rows = conn.execute(
+            "SELECT e.id, k.value FROM employees e JOIN settings_kv k "
+            "ON k.key='timesheet_absence:' || e.id || ':' || ? || ':' || ? WHERE e.dept_id=?",
+            (year, month, dept_id))
+        for row in rows:
+            for entry in json.loads(row["value"]):
+                absence = Absence(row["id"], entry["start"], entry["end"], entry["code"])
+                if absence not in items:
+                    items.append(absence)
+        return items
 
 
 def save_absences(dept_id, year, month, absences):

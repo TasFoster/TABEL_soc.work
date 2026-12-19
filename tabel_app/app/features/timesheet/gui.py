@@ -236,7 +236,7 @@ class TimesheetWindow(tk.Toplevel):
                 if start <= end:
                     absences.append(Absence(employee["_db_id"], start, end, item["code"]))
         dept_id = dept["_db_id"]
-        dlg = RedistributionDialog(self, dept_id, year, month, assignments.get_workers(dept_id), absences, None)
+        dlg = RedistributionDialog(self, dept_id, year, month, assignments.get_workers(dept_id, only_active=False), absences, None)
         self.wait_window(dlg)
         if dlg.saved:
             assignments.save_redistributions(dept_id, year, month, dlg.items)

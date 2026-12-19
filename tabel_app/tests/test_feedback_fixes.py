@@ -44,11 +44,14 @@ class FeedbackFixes(unittest.TestCase):
         d=ts.load_departments()['departments'][0]
         value=[{'start':2,'end':5,'code':'ОТ'}]
         ts.save_absences(d,2026,10,{1:value})
+        self.assertEqual(ps.storage.get_absences(1,2026,10),[pm.Absence(1,2,5,'ОТ')])
+        self.assertFalse(ps.storage.get_absences(1,2026,10,manual_only=True))
         d['employees'][0]['n']=7
         self.assertEqual(ts.load_absences(d,2026,10),{7:value})
         self.assertEqual(ts.load_absences(d,2026,11),{})
         ts.save_absences(d,2026,10,{})
         self.assertEqual(ts.load_absences(d,2026,10),{7:[]})
+        self.assertFalse(ps.storage.get_absences(1,2026,10))
 
     def test_contract_only_change_is_separate_operation(self):
         row=TableRow()
